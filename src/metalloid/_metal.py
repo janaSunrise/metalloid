@@ -122,6 +122,22 @@ class Device:
         with AutoreleasePool():
             return send(self._obj.ptr, "maxBufferLength", restype=c_ulong)
 
+    def _nbytes(self, shape: tuple[int, ...], dtype: np.dtype[Any]) -> int:
+        """Return the bytes a buffer of ``shape`` and ``dtype`` needs.
+
+        Raises:
+            TypeError: If ``dtype`` holds Python objects.
+            ValueError: If the buffer would hold no bytes, or more than
+                `max_buffer_length`.
+        """
+        if dtype.hasobject:
+            raise TypeError(f"the GPU can't read Python objects, got dtype {dtype}")
+        nbytes = math.prod(shape) * dtype.itemsize
+        limit = self.max_buffer_length
+        if not 0 < nbytes <= limit:
+            raise ValueError(f"a buffer holds 1 to {limit} bytes, got {nbytes}")
+        return nbytes
+
     def new_buffer(
         self, shape: int | tuple[int, ...], dtype: npt.DTypeLike
     ) -> "Buffer":
@@ -135,7 +151,7 @@ class Device:
         """
         shape = (shape,) if isinstance(shape, int) else tuple(shape)
         dtype = np.dtype(dtype)
-        nbytes = self._check_size(shape, dtype)
+        nbytes = self._nbytes(shape, dtype)
 
         with AutoreleasePool():
             ptr = send(
@@ -167,7 +183,7 @@ class Device:
         # Metal copies one block of bytes, in C order.
         if not array.flags.c_contiguous:
             array = array.copy(order="C")
-        nbytes = self._check_size(array.shape, array.dtype)
+        nbytes = self._nbytes(array.shape, array.dtype)
 
         with AutoreleasePool():
             ptr = send(
@@ -183,16 +199,6 @@ class Device:
                 raise AllocationError(f"Metal could not allocate {nbytes} bytes")
 
             return Buffer(Object(ptr, owned=True), array.shape, array.dtype)
-
-    def _check_size(self, shape: tuple[int, ...], dtype: np.dtype[Any]) -> int:
-        """Return the bytes a buffer of ``shape`` and ``dtype`` needs."""
-        if dtype.hasobject:
-            raise TypeError(f"the GPU can't read Python objects, got dtype {dtype}")
-        nbytes = math.prod(shape) * dtype.itemsize
-        limit = self.max_buffer_length
-        if not 0 < nbytes <= limit:
-            raise ValueError(f"a buffer holds 1 to {limit} bytes, got {nbytes}")
-        return nbytes
 
     def compile(self, source: str) -> "Library":
         """Compile Metal Shading Language ``source`` into a library.

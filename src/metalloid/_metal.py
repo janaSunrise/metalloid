@@ -11,6 +11,7 @@ from ctypes import (
     c_ulong,
     c_void_p,
 )
+from functools import cached_property
 from typing import Any
 
 import numpy as np
@@ -90,13 +91,13 @@ class Device:
     def __repr__(self) -> str:
         return f"<Device {self.name!r}>"
 
-    @property
+    @cached_property
     def name(self) -> str:
         """The GPU's full name."""
         with AutoreleasePool():
             return to_str(send(self._obj.ptr, "name", restype=c_void_p))
 
-    @property
+    @cached_property
     def has_unified_memory(self) -> bool:
         """Whether the GPU shares its memory with the CPU."""
         with AutoreleasePool():
@@ -108,14 +109,14 @@ class Device:
         with AutoreleasePool():
             return send(self._obj.ptr, "recommendedMaxWorkingSetSize", restype=c_uint64)
 
-    @property
+    @cached_property
     def max_threads_per_threadgroup(self) -> tuple[int, int, int]:
         """The largest threadgroup as ``(width, height, depth)``."""
         with AutoreleasePool():
             size = send(self._obj.ptr, "maxThreadsPerThreadgroup", restype=_MTLSize)
         return size.width, size.height, size.depth
 
-    @property
+    @cached_property
     def max_buffer_length(self) -> int:
         """The largest buffer, in bytes, the GPU can allocate."""
         with AutoreleasePool():
@@ -429,14 +430,14 @@ class Kernel:
     def __repr__(self) -> str:
         return f"<Kernel {self.name!r}>"
 
-    @property
+    @cached_property
     def max_total_threads_per_threadgroup(self) -> int:
         """The most threads one threadgroup can have for this kernel."""
         with AutoreleasePool():
             return send(self._obj.ptr, "maxTotalThreadsPerThreadgroup", restype=c_ulong)
 
-    @property
+    @cached_property
     def thread_execution_width(self) -> int:
-        """Threads the GPU runs in lock-step; size threadgroups in multiples."""
+        """The SIMD-group size. Threadgroups run best as a multiple of it."""
         with AutoreleasePool():
             return send(self._obj.ptr, "threadExecutionWidth", restype=c_ulong)

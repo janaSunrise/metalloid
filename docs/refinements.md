@@ -35,8 +35,6 @@
       `new_buffer_from(array)` (note 09).
 - [ ] `Library` reaches into `Device._obj`. Classes shouldn't use each other's
       private attributes.
-- [ ] `Buffer`, `Library`, and `Kernel` have public constructors but should
-      only be made by `Device` and `Library`.
 
 ## Correctness
 

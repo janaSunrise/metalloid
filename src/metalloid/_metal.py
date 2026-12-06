@@ -142,9 +142,7 @@ class Device:
             raise ValueError(f"a buffer holds 1 to {limit} bytes, got {nbytes}")
         return nbytes
 
-    def new_buffer(
-        self, shape: int | tuple[int, ...], dtype: npt.DTypeLike
-    ) -> "Buffer":
+    def new_buffer(self, shape: int | Sequence[int], dtype: npt.DTypeLike) -> "Buffer":
         """Allocate a zeroed buffer of ``shape`` and ``dtype``, like `numpy.zeros`.
 
         Raises:

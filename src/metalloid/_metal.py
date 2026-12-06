@@ -47,11 +47,15 @@ class _MTLSize(Structure):
     depth: int
 
 
-def _describe(error: c_void_p) -> str:
-    """Return the description of the ``NSError`` in ``error``, if there is one."""
-    if error.value is None:
+def _describe(error: int | None) -> str:
+    """Return the description of the ``NSError`` at ``error``, if there is one.
+
+    The error and its description are autoreleased. Call this inside the pool
+    the error was returned in.
+    """
+    if error is None:
         return "Metal reported no error description"
-    return to_str(send(error.value, "localizedDescription", restype=c_void_p))
+    return to_str(send(error, "localizedDescription", restype=c_void_p))
 
 
 def _threadgroup(kernel: "Kernel", dimensions: int) -> _MTLSize:
@@ -218,7 +222,7 @@ class Device:
                 argtypes=(c_void_p, c_void_p, c_void_p),
             )
             if ptr is None:
-                raise CompileError(_describe(error))
+                raise CompileError(_describe(error.value))
 
         return Library(self, Object(ptr, owned=True))
 
@@ -312,7 +316,7 @@ class Device:
 
             status = send(commands, "status", restype=c_ulong)
             if status == _MTL_COMMAND_BUFFER_STATUS_ERROR:
-                error = c_void_p(send(commands, "error", restype=c_void_p))
+                error = send(commands, "error", restype=c_void_p)
                 raise MetalError(_describe(error))
 
 
@@ -416,7 +420,7 @@ class Library:
                 argtypes=(c_void_p, c_void_p),
             )
             if ptr is None:
-                raise CompileError(_describe(error))
+                raise CompileError(_describe(error.value))
 
         return Kernel(Object(ptr, owned=True), name)
 

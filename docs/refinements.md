@@ -20,6 +20,8 @@
 - [x] `Buffer.numpy()` passes on NumPy's errors when the size isn't a multiple
       of the dtype or the shape doesn't fit. A buffer records its dtype and
       shape, so `numpy()` takes no arguments and can't get them wrong.
+- [ ] A GPU failure raises only its description. The `MTLCommandBufferError`
+      code would tell a timeout, a page fault, and running out of memory apart.
 
 ## API
 
@@ -30,11 +32,20 @@
 - [x] `__repr__` for `Device`, `Buffer`, `Library`, and `Kernel`, e.g.
       `<Device 'Apple M1 Pro'>`, `<Buffer (4,) float32>`, `<Library ['add']>`,
       `<Kernel 'add'>`.
-- [ ] `Device()` opens the GPU on every call. Consider a cached default device.
+- [ ] `Device()` gets the same `MTLDevice` every call, but makes a new command
+      queue each time. Consider a cached default device.
 - [x] Buffers can only be created empty. `new_buffer(shape, dtype)` and
       `new_buffer_from(array)` (note 09).
 - [ ] `Library` reaches into `Device._obj`. Classes shouldn't use each other's
       private attributes.
+- [ ] `new_buffer` and `run` reject `np.int64` sizes: both use
+      `isinstance(x, int)`. One helper with `operator.index` fixes both.
+      `run`'s `threads` is also annotated `tuple[int, ...]`, but takes any
+      sequence.
+- [ ] `np.str_` passes `run`'s scalar check, since it's an `np.generic`.
+- [x] `run` takes `threadgroup=`, for kernels written for one size. It's
+      checked against the kernel's and the device's limits before encoding
+      (note 09).
 
 ## Correctness
 
@@ -52,6 +63,16 @@
 - [ ] `from_str` stops at a NUL character: `from_str("a\0b")` is `"a"`. Raise
       `ValueError` instead, as Python's own C-facing functions do
       (`os.stat("a\0b")`: "embedded null character").
+- [ ] Kernels compile with fast math. `compile` passes `options: nil`, and
+      `metal::sin` gave the same results as `fast::sin`: 8.8e-5 error against
+      1.0e-7 for `precise::sin`. Default to precise math.
+- [ ] `new_buffer((-2, -3), …)` allocates: `_nbytes` checks only the product.
+      `numpy()` then fails. Reject each negative dimension.
+- [ ] A dtype in non-native byte order, such as `>f4`, is accepted. The GPU
+      reads little-endian. Reject it in `_nbytes`.
+- [ ] The test that ran the whole API under `OBJC_DEBUG_MISSING_POOLS` was
+      removed: about one run in 30 it reported an `AGXG13XDevice`
+      autoreleased with no pool. Find which thread does it.
 
 ## Documentation
 
@@ -73,6 +94,14 @@
 - [ ] Each pool is two extra messages through `NSAutoreleasePool`, about 1 µs,
       which triples a property read. `objc_autoreleasePoolPush` and
       `objc_autoreleasePoolPop` take 0.27 µs but aren't in the public headers.
+- [ ] Each `run` is one command buffer and one wait: about 240 µs for an
+      empty kernel. 100 dispatches in one command buffer cost 7.3 µs each.
+- [ ] `new_buffer_from` copies a non-contiguous array twice, to C order and
+      then into Metal. `new_buffer` plus `np.copyto` copies once.
+- [x] `Device` and `Kernel` read their fixed properties once
+      (`cached_property`).
+- [x] The automatic threadgroup fits the grid. A (1, 1, 1048576) grid went
+      from 1505 µs to 38 µs of GPU time (note 09).
 
 ## Project
 

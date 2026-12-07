@@ -44,8 +44,3 @@ A kernel is not called like a function.
 2. **Commit**: The command buffer is handed to the GPU.
 3. **Wait**: The GPU runs it asynchronously. The CPU blocks only when it needs
    the result.
-
-## Open questions
-
-- What are pipelines and buffers in this context? Buffers in note 06,
-  pipelines in note 07, and running them in note 08.

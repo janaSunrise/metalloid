@@ -124,13 +124,19 @@ we'll need to run it:
 | Property                        | This M1 Pro | Meaning                               |
 | ------------------------------- | ----------- | ------------------------------------- |
 | `maxTotalThreadsPerThreadgroup` | 1024        | most threads in one threadgroup       |
-| `threadExecutionWidth`          | 32          | threads the GPU runs in lock-step     |
+| `threadExecutionWidth`          | 32          | the SIMD-group size                   |
 
 The GPU doesn't run threads one by one. It runs them in bundles of 32 that
 execute the same instruction together, which the spec calls SIMD-groups:
 
 > For best performance, make the total number of threads in the threadgroup a
 > multiple of the `threads_per_simdgroup`.
+
+Both limits are fixed once the pipeline is built. Apple's article:
+
+> After you create a compute pipeline state, its
+> `maxTotalThreadsPerThreadgroup` value doesn't change, but two pipeline
+> states on the same device may return different values.
 
 ## Using it
 
@@ -140,8 +146,3 @@ library = device.compile(source)    # CompileError if the source is wrong
 add = library.kernel("add")         # KernelNotFoundError if there's no "add"
 add.thread_execution_width          # 32
 ```
-
-## Open questions
-
-- `add` is ready and the buffers exist. How do we put buffers in its slots
-  and tell the GPU how many threads to run? See note 08.

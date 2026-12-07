@@ -74,9 +74,8 @@ grew the process by 285 MiB: each read autoreleases the `NSString` and four
 objects Foundation made along the way.
 
 So every public method runs inside a pool, including the property reads that
-return a number. Those autorelease nothing today, but the rule is Apple's, and
-it holds when a measurement stops holding on the next macOS. A test runs the
-whole API with `OBJC_DEBUG_MISSING_POOLS` and fails on any leak.
+return a number. Those autorelease nothing today, but that's only a
+measurement, and the next macOS could change it.
 
 A pool costs two messages, about 1 µs. `AutoreleasePool` is a class with
 `__enter__` and `__exit__` because the same pool as a `@contextmanager`
@@ -98,6 +97,17 @@ declaration:
 | `hasUnifiedMemory`             | `BOOL`       | `c_bool`        |
 | `recommendedMaxWorkingSetSize` | `uint64_t`   | `c_uint64`      |
 | `maxThreadsPerThreadgroup`     | `MTLSize`    | a `Structure`   |
+
+`readonly` means there is no setter, not that the value never changes:
+
+```objc
+@property (readonly) NSUInteger currentAllocatedSize;   // grows with every buffer
+```
+
+The header calls `recommendedMaxWorkingSetSize` an approximation:
+
+> Returns an approximation of how much memory this device can use with good
+> performance.
 
 `to_str` sends `UTF8String` and decodes the bytes. `c_char_p` copies the C
 string as soon as it returns, so the Python `str` doesn't depend on the
@@ -136,18 +146,3 @@ reserves the space and passes its address in register `x8`.
 and `objc_msgSend` works unchanged. On Intel the hidden address took the first
 argument slot, which is why it needed `objc_msgSend_stret` (note 01). ctypes
 sets up `x8` itself when `restype` is a `Structure`.
-
-## This machine
-
-```py
-device = Device()
-device.name                                # 'Apple M1 Pro'
-device.has_unified_memory                  # True
-device.recommended_max_working_set_size    # 12713115648 bytes, 11.8 GiB of 16 GiB RAM
-device.max_threads_per_threadgroup         # (1024, 1024, 1024)
-```
-
-## Open questions
-
-- `maxBufferLength` is 8.9 GiB, smaller than the 11.8 GiB working set. What
-  limits a single buffer? Partly answered in note 06.

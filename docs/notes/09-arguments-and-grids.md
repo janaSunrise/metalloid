@@ -203,6 +203,13 @@ threadgroups runs correctly, even with Metal's API validation on
 partial threadgroups (note 08), and a group that overhangs the grid is simply
 partial.
 
+The results are right, but a partial threadgroup can be slow. Metal fills it
+only with the positions inside the grid, and never moves the unused room to
+another side. On a grid 1 wide, 1 tall, and 1,048,576 deep, a 32 × 32 × 1
+threadgroup covers one position, so the grid runs as 1,048,576 threadgroups of
+one thread each. A kernel sees this in `[[threads_per_threadgroup]]`, which
+reports 1.
+
 ## An encoder has to end
 
 The encoder makes one demand note 08 didn't test: once created, it has to reach
@@ -243,8 +250,3 @@ m.numpy()                               # array([[ 0., 10., 20.],
 ```
 
 The shape is `(2, 3)`, two rows of three, so the grid is `(3, 2)`.
-
-## Open questions
-
-- Every thread still works alone. How do the threads of one threadgroup share
-  work, say to sum an array?

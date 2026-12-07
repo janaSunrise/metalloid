@@ -116,9 +116,3 @@ retainCount(tagged_string)                      # 18446744073709551615, NSUInteg
 ```
 
 A tagged pointer is not allocated, so retain and release do nothing to it.
-
-## Open questions
-
-- Python frees its objects by reference counting too. Can a Python object own
-  an Objective-C one, so `release` runs when it is garbage collected? Yes,
-  see note 04.

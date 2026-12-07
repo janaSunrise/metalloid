@@ -172,8 +172,3 @@ The working set, 11.8 GiB here, is a different number: how much memory the
 GPU can use across *all* its buffers before slowing down. So one buffer is
 capped at 8.9 GiB, and all of them together should stay under 11.8 GiB.
 Apple doesn't say why the two numbers differ.
-
-## Open questions
-
-- The GPU hasn't touched a buffer yet. How does a kernel receive one? Its
-  slots in note 07, binding them in note 08.

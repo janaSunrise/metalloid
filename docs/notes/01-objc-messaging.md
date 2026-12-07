@@ -81,7 +81,3 @@ included.
 | `objc_getClass`                | libobjc | look up a class by name            |
 | `sel_registerName`             | libobjc | turn a method name into a selector |
 | `objc_msgSend`                 | libobjc | send a message                     |
-
-## Open questions
-
-- What does `NS_RETURNS_RETAINED` oblige us to do? Release the result, see note 03.

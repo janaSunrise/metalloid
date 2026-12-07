@@ -58,7 +58,7 @@ grid.
 
 ### An example
 
-`run` with `threads=100_003` and a kernel whose limit is 1,024:
+A grid of 100,003 threads, and a kernel whose limit is 1,024:
 
 ```
 grid: 100,003 threads
@@ -114,9 +114,9 @@ uint lane [[thread_index_in_simdgroup]]        // which thread in it, 0 to 31
 ```
 
 In a 1D threadgroup of 1,024 threads, threads 0–31 are SIMD-group 0, threads
-32–63 are SIMD-group 1, and so on up to SIMD-group 31. In the 32 × 32
-threadgroup metalloid uses for 2D grids, each row is one SIMD-group: row 5 is
-SIMD-group 5, with lanes 0 to 31 from left to right.
+32–63 are SIMD-group 1, and so on up to SIMD-group 31. In a 32 × 32
+threadgroup, the shape Apple's recipe gives a 2D grid, each row is one
+SIMD-group: row 5 is SIMD-group 5, with lanes 0 to 31 from left to right.
 
 ### Divergence
 
@@ -176,9 +176,9 @@ farther apart they read, the more blocks a SIMD-group fetches. Once they read a
 block or more apart, each thread fetches a block of its own, and spreading the
 reads farther fetches no more.
 
-This is why metalloid's 2D threadgroups are 32 wide. A row of the threadgroup is
-one SIMD-group, and in C order the elements of a row sit next to each other in
-memory (note 09).
+This is why Apple's recipe makes 2D threadgroups one SIMD-group wide. Each row
+of the threadgroup is then one SIMD-group, and in C order the elements of a row
+sit next to each other in memory (note 09).
 
 ### Threadgroup memory
 
@@ -348,8 +348,8 @@ thing that made the GPU fast in the first place.
 Registers also limit the size of a threadgroup. A threadgroup runs on one core
 with all its threads loaded at once, so the more registers each thread needs,
 the fewer threads one threadgroup can have. The pipeline reports the limit as
-`maxTotalThreadsPerThreadgroup`, which is why `run` asks the kernel for its
-limit rather than assuming 1,024.
+`maxTotalThreadsPerThreadgroup`, so it's read from each pipeline, never
+assumed to be 1,024.
 
 The limit is per threadgroup. It says how large one threadgroup can be, not
 how many threads a core holds.

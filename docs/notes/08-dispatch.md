@@ -154,8 +154,3 @@ device.run(add, [a, b, out], threads=n)
 
 out.numpy()[:4]             # array([0., 3., 6., 9.], dtype=float32), from the GPU
 ```
-
-## Open questions
-
-- `run` waits for every kernel. How long is that round trip, and when is it
-  worth recording several kernels into one command buffer?

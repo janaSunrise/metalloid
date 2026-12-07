@@ -58,17 +58,21 @@ def _describe(error: int | None) -> str:
     return to_str(send(error, "localizedDescription", restype=c_void_p))
 
 
-def _threadgroup(kernel: "Kernel", dimensions: int) -> _MTLSize:
-    """Return the largest threadgroup for ``kernel`` on a grid of ``dimensions``.
+def _threadgroup(kernel: "Kernel", grid: tuple[int, int, int]) -> _MTLSize:
+    """Return the largest threadgroup for ``kernel`` that fits in ``grid``.
 
-    A 2D or 3D threadgroup is one SIMD-group wide and as tall as the limit
-    allows, as in Apple's "Calculating threadgroup and grid sizes".
+    A threadgroup is one SIMD-group wide and as tall as the limit allows, as
+    in Apple's "Calculating threadgroup and grid sizes", or as wide as the
+    limit allows when the grid is a single row. No side is longer than the
+    grid's, and the room a short side leaves goes to the next one.
     """
     total = kernel.max_total_threads_per_threadgroup
-    if dimensions == 1:
-        return _MTLSize(total, 1, 1)
-    width = kernel.thread_execution_width
-    return _MTLSize(width, total // width, 1)
+    x, y, z = grid
+    one_row = y == 1 and z == 1
+    width = min(x, total if one_row else kernel.thread_execution_width)
+    height = min(y, total // width)
+    depth = min(z, total // (width * height))
+    return _MTLSize(width, height, depth)
 
 
 class Device:
@@ -272,7 +276,7 @@ class Device:
         width, height, depth = grid + (1,) * (3 - len(grid))
         if threadgroup is None:
             # Determine the size automatically.
-            group = _threadgroup(kernel, len(grid))
+            group = _threadgroup(kernel, (width, height, depth))
         else:
             group = self._checked_threadgroup(kernel, threadgroup, len(grid))
 

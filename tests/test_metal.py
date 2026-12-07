@@ -226,6 +226,27 @@ def test_run_uses_threadgroup(
     np.testing.assert_array_equal(out.numpy(), expected)
 
 
+THREADGROUP_SIZE = """
+kernel void threadgroup_size(device uint *out [[buffer(0)]],
+                             uint3 p [[thread_position_in_grid]],
+                             uint3 n [[threads_per_grid]],
+                             uint3 t [[threads_per_threadgroup]]) {
+    out[(p.z * n.y + p.y) * n.x + p.x] = t.x * t.y * t.z;
+}
+"""
+
+
+@pytest.mark.parametrize("grid", [(4096, 1), (1, 4096), (4, 4, 4096), (1, 1, 4096)])
+def test_run_fills_threadgroups_on_narrow_grids(grid: tuple[int, ...]) -> None:
+    device = Device()
+    kernel = device.compile(THREADGROUP_SIZE).kernel("threadgroup_size")
+    out = device.new_buffer(grid[::-1], np.uint32)
+
+    device.run(kernel, [out], threads=grid)
+
+    assert np.all(out.numpy() == kernel.max_total_threads_per_threadgroup)
+
+
 @pytest.mark.parametrize(
     ("threads", "threadgroup"), [(64, (8, 8)), ((8, 8), 8), (64, 0), ((8, 8), (8, -1))]
 )

@@ -194,3 +194,55 @@ def test_run_rejects_bad_grids(threads: int | tuple[int, ...]) -> None:
     buffers = [device.new_buffer(4, np.float32) for _ in range(3)]
     with pytest.raises(ValueError, match="1 to 3 sizes"):
         device.run(add, buffers, threads=threads)
+
+
+GROUP = """
+kernel void group(device uint *out [[buffer(0)]],
+                  uint3 p [[thread_position_in_grid]],
+                  uint3 n [[threads_per_grid]],
+                  uint3 g [[threadgroup_position_in_grid]]) {
+    out[(p.z * n.y + p.y) * n.x + p.x] = g.x + 1000 * g.y + 1000000 * g.z;
+}
+"""
+
+
+@pytest.mark.parametrize(
+    ("grid", "threadgroup"),
+    [((64,), (16,)), ((10, 6), (4, 3)), ((8, 8, 8), (2, 4, 8))],
+)
+def test_run_uses_threadgroup(
+    grid: tuple[int, ...], threadgroup: tuple[int, ...]
+) -> None:
+    device = Device()
+    group = device.compile(GROUP).kernel("group")
+    shape = (1, 1, *grid[::-1])[-3:]  # (depth, rows, cols)
+    out = device.new_buffer(shape, np.uint32)
+
+    device.run(group, [out], threads=grid, threadgroup=threadgroup)
+
+    z, y, x = np.indices(shape)
+    w, h, d = threadgroup + (1,) * (3 - len(threadgroup))
+    expected = x // w + 1000 * (y // h) + 1_000_000 * (z // d)
+    np.testing.assert_array_equal(out.numpy(), expected)
+
+
+@pytest.mark.parametrize(
+    ("threads", "threadgroup"), [(64, (8, 8)), ((8, 8), 8), (64, 0), ((8, 8), (8, -1))]
+)
+def test_run_rejects_threadgroup_shape(
+    threads: int | tuple[int, ...], threadgroup: int | tuple[int, ...]
+) -> None:
+    device = Device()
+    add = device.compile(ADD).kernel("add")
+    buffers = [device.new_buffer(4, np.float32) for _ in range(3)]
+    with pytest.raises(ValueError, match="sizes of at least 1"):
+        device.run(add, buffers, threads=threads, threadgroup=threadgroup)
+
+
+def test_run_rejects_threadgroup_over_kernel_limit() -> None:
+    device = Device()
+    add = device.compile(ADD).kernel("add")
+    buffers = [device.new_buffer(4, np.float32) for _ in range(3)]
+    limit = add.max_total_threads_per_threadgroup
+    with pytest.raises(ValueError, match=f"at most {limit} threads"):
+        device.run(add, buffers, threads=4, threadgroup=limit + 1)

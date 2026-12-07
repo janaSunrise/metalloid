@@ -229,6 +229,7 @@ class Device:
         kernel: "Kernel",
         args: Sequence["Buffer | np.generic"],
         threads: int | tuple[int, ...],
+        threadgroup: int | tuple[int, ...] | None = None,
     ) -> None:
         """Run ``kernel`` on a grid of GPU threads and wait until it finishes.
 
@@ -241,10 +242,18 @@ class Device:
         ``[[thread_position_in_grid]]``, ``x`` first. An array of shape
         ``(rows, cols)`` takes ``threads=(cols, rows)``.
 
+        ``threadgroup`` is how many threads form one threadgroup, which runs
+        on one GPU core and can share its threadgroup memory. It takes as
+        many sizes as ``threads``. Without it, `run` uses the largest the
+        kernel allows. Pass it when the kernel is written for one size, such
+        as one that shares threadgroup memory.
+
         Raises:
             TypeError: If an argument is neither. A Python ``float`` or
                 ``int`` has no size the kernel can rely on.
             ValueError: If ``threads`` has more than 3 sizes, or one below 1.
+                If ``threadgroup`` has a different number of sizes, one below
+                1, or more threads than the kernel or device allows.
             MetalError: If Metal can't encode the work, or the GPU fails to
                 run it.
         """
@@ -261,7 +270,11 @@ class Device:
                 )
 
         width, height, depth = grid + (1,) * (3 - len(grid))
-        group = _threadgroup(kernel, len(grid))
+        if threadgroup is None:
+            # Determine the size automatically.
+            group = _threadgroup(kernel, len(grid))
+        else:
+            group = self._checked_threadgroup(kernel, threadgroup, len(grid))
 
         with AutoreleasePool():
             commands = send(self._queue.ptr, "commandBuffer", restype=c_void_p)
@@ -317,6 +330,37 @@ class Device:
                 error = send(commands, "error", restype=c_void_p)
                 raise MetalError(_describe(error))
 
+    def _checked_threadgroup(
+        self, kernel: "Kernel", threadgroup: int | tuple[int, ...], dimensions: int
+    ) -> _MTLSize:
+        """Return ``threadgroup`` as an ``MTLSize``, checked against the limits.
+
+        Raises:
+            ValueError: If ``threadgroup`` doesn't have ``dimensions`` sizes of
+                at least 1, or has more threads than ``kernel`` allows in
+                total or the device allows along a side.
+        """
+        sizes = (threadgroup,) if isinstance(threadgroup, int) else tuple(threadgroup)
+        if len(sizes) != dimensions or min(sizes) < 1:
+            raise ValueError(
+                f"threadgroup takes {dimensions} sizes of at least 1, as threads "
+                f"does, got {threadgroup}"
+            )
+        sizes += (1,) * (3 - dimensions)
+
+        total = math.prod(sizes)
+        limit = kernel.max_total_threads_per_threadgroup
+        if total > limit:
+            raise ValueError(
+                f"{kernel.name!r} allows at most {limit} threads per threadgroup, "
+                f"got {total}"
+            )
+        sides = self.max_threads_per_threadgroup
+        if any(size > side for size, side in zip(sizes, sides, strict=True)):
+            raise ValueError(f"a threadgroup is at most {sides} threads, got {sizes}")
+
+        return _MTLSize(*sizes)
+
 
 class Buffer:
     """GPU memory shaped like a NumPy array, shared by the CPU and GPU.
@@ -334,6 +378,7 @@ class Buffer:
         self._obj = obj
         contents = send(obj.ptr, "contents", restype=c_void_p)
         assert contents is not None, "contents is nonnull in MTLBuffer.h"
+
         self._contents = contents
         self.shape = shape
         self.dtype = dtype

@@ -60,6 +60,15 @@ A property declares a getter method with the same name, so this one is read
 with `send(device, "hasUnifiedMemory", restype=c_bool)`. Without `readonly`
 there is also a setter, `setHasUnifiedMemory:`.
 
+`readonly` only means there's no setter. It doesn't mean the value is fixed:
+
+```objc
+@property (readonly) NSUInteger currentAllocatedSize;
+```
+
+That's "the current size in bytes of all resources allocated by this device",
+and it grows with every buffer.
+
 ## Reading a type
 
 Follow every typedef down to a C type before choosing the ctypes type.
@@ -108,3 +117,20 @@ Macros after a declaration add facts the types don't carry:
 | `API_UNAVAILABLE(ios)`                      | missing on iOS                              |
 | `API_DEPRECATED_WITH_REPLACEMENT("X", ...)` | still works; use `X` instead                |
 | `OBJC_ARC_UNAVAILABLE`                      | ARC code can't call it; ctypes can          |
+| `NS_RETURNS_INNER_POINTER`                  | the address belongs to the object           |
+
+Two macros wrap most of a header instead:
+
+```objc
+NS_ASSUME_NONNULL_BEGIN
+...
+- (void*)contents NS_RETURNS_INNER_POINTER;
+...
+NS_ASSUME_NONNULL_END
+```
+
+Between them, every pointer is nonnull unless it says `nullable`. So
+`contents` never returns NULL, though nothing on its own line says so. And
+`NS_RETURNS_INNER_POINTER` says the address belongs to the buffer: it's valid
+only while the buffer is alive, so whatever uses the address has to keep the
+buffer alive too.

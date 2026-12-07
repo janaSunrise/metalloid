@@ -12,7 +12,7 @@ Every NumPy array has a `base` attribute:
 
 An array that allocated its own memory has `base = None`. An array that
 borrowed memory, such as a slice or `np.frombuffer(x)`, has the lender in
-`base`.
+`base`, and `flags.owndata` is `False`.
 
 Storing it there is an ordinary Python reference, the same as `y = x`. Python
 frees an object only when nothing refers to it, so while the array exists, the
@@ -43,6 +43,12 @@ sys.getrefcount(buf)                  # 2: back to our variable
    without copying.
 3. Stores the object in the array's `base`.
 4. When the array is freed, drops `base`, and the object's count goes down.
+
+Step 3 is what keeps the `Buffer` alive, not the `memoryview` from step 1.
+That view is over a ctypes array laid on the address, and it holds the address
+only. Python protects `memoryview(buf)` the same way NumPy does: the view it
+returns holds a wrapper that refers to `buf`. Calling `buf.__buffer__()`
+directly skips both, and the view it returns doesn't keep `buf` alive.
 
 ## Why a bare address isn't enough
 

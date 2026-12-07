@@ -3,6 +3,8 @@
 Sources:
 - [Creating threads and threadgroups](https://developer.apple.com/documentation/metal/creating-threads-and-threadgroups)
 - [Calculating threadgroup and grid sizes](https://developer.apple.com/documentation/metal/calculating-threadgroup-and-grid-sizes)
+- [`dispatchThreads(_:threadsPerThreadgroup:)`](https://developer.apple.com/documentation/metal/mtlcomputecommandencoder/dispatchthreads(_:threadsperthreadgroup:))
+- [`GPUStartTime`](https://developer.apple.com/documentation/metal/mtlcommandbuffer/gpustarttime)
 - [Metal Shading Language Specification](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf)
 - [Metal Compute on MacBook Pro](https://developer.apple.com/videos/play/tech-talks/10580/)
 - [Scale compute workloads across Apple GPUs](https://developer.apple.com/videos/play/wwdc2022/10159/)
@@ -33,8 +35,8 @@ leaves cores unoccupied.
 
 ## The execution hierarchy
 
-A dispatch is a grid of threads, cut into threadgroups (note 08). Apple's
-WWDC22 talk describes what happens next:
+A dispatch runs a grid of threads, and the grid is cut into threadgroups.
+Apple's WWDC22 talk describes what happens next:
 
 > Threadgroups are uniformly distributed to the GPU cores and have access to
 > threadgroup memory, which is limited in size, but very fast, local to the GPU
@@ -42,19 +44,68 @@ WWDC22 talk describes what happens next:
 
 ```mermaid
 flowchart LR
-    grid["Grid<br/>every thread of a dispatch"]
-    tg["Threadgroup<br/>up to 1,024 threads<br/>on one GPU core"]
-    sg["SIMD-group<br/>32 threads<br/>one instruction at a time"]
-    t["Thread"]
-    grid --> tg --> sg --> t
+    subgraph work [The work]
+        grid["Grid<br/>every thread of a dispatch"]
+        tg["Threadgroup<br/>up to 1,024 threads"]
+        sg["SIMD-group<br/>32 threads<br/>one instruction at a time"]
+        t["Thread"]
+        grid --> tg --> sg --> t
+    end
+    subgraph hardware [The hardware]
+        gpu["GPU"] --> core["Core"]
+    end
+    tg -. runs on one .-> core
 ```
 
 A threadgroup runs on one core from start to finish. That's what lets its
-threads share memory, the memory on that core.
+threads share memory, the memory on that core. Though, a core isn't limited
+to one threadgroup. It runs as many at once as fit (see Occupancy), and starts
+another whenever one finishes.
 
 Sharing costs more the higher it goes: cheapest within a SIMD-group, then fast
 memory and a barrier within a threadgroup, RAM and a second dispatch across the
 grid.
+
+### Dimensions
+
+A grid and a threadgroup each have one, two, or three dimensions. Apple's
+article:
+
+> A compute pass can run a kernel function over a 1D, 2D, or 3D grid.
+
+Both sizes are an `MTLSize`, which has exactly three fields, so three is the
+most. A 1D grid of `n` threads is `(n, 1, 1)`. A thread reads its position as a
+`uint`, `uint2`, or `uint3`, `x` first.
+
+A problem with more dimensions folds the extra ones into one. A batch of `n`
+images, each `d` channels of `h` × `w`, runs as a grid of `(w, h, n · d)`, and
+each thread splits its `z`:
+
+```metal
+uint image   = p.z / d;
+uint channel = p.z % d;
+```
+
+### Two sizes
+
+A dispatch takes two sizes. Apple's parameters for `dispatchThreads`:
+
+> **threadsPerGrid**: The number of threads in the grid, in each dimension.
+>
+> **threadsPerThreadgroup**: The number of threads in one threadgroup, in each
+> dimension.
+
+The grid says how much work there is, one thread per element. The threadgroup
+says how it's divided: which threads share a core, its threadgroup memory, and
+its barriers.
+
+A kernel whose threads work alone, like `c[i] = a[i] + b[i]`, gives the same
+answer with any threadgroup. A kernel whose threads cooperate is written for
+one threadgroup size. Say each SIMD-group adds up its values and writes the
+partial sum into `threadgroup float totals[8]`, one slot per SIMD-group. Eight
+slots fit eight SIMD-groups, so the kernel is correct only with threadgroups of
+8 × 32 = 256 threads. With 1,024 threads, 32 SIMD-groups would write into 8
+slots, SIMD-groups 8–31 write past the end of the array, and the sum is wrong.
 
 ### An example
 
@@ -79,9 +130,49 @@ parameters. For the thread at 5,000 in the grid:
 | `simdgroup_index_in_threadgroup` | 28    | 904 // 32       |
 | `thread_index_in_simdgroup`      | 8     | 904 − 28 × 32   |
 
+### Partial threadgroups
+
+A grid rarely divides evenly. Metal covers it with threadgroups of the
+requested size, rounding up along each side, and the ones that reach past the
+grid's edge are partial:
+
+> Metal calculates the number of threadgroups needed, providing partial
+> threadgroups if necessary.
+
+A partial threadgroup holds only the threads inside the grid. Positions outside
+it get no thread, which is why a kernel needs no bounds check. Threadgroup 97
+above is one: 1,024 requested, 675 inside the grid.
+
+In 2D, a 40 × 20 grid in 32 × 32 threadgroups makes two, both partial, because
+the grid is only 20 tall:
+
+```mermaid
+flowchart LR
+    subgraph grid ["Grid, 40 × 20"]
+        direction LR
+        tg0["Threadgroup (0, 0)<br/>x 0–31, y 0–19<br/>32 × 20 threads"]
+        tg1["Threadgroup (1, 0)<br/>x 32–39, y 0–19<br/>8 × 20 threads"]
+    end
+```
+
+Metal only leaves out what's outside the grid. It never gives the unused room
+to another side. A grid 1 wide, 1 tall, and 1,048,576 deep, in 32 × 32 × 1
+threadgroups:
+
+| Side | Grid / threadgroup, rounded up | Threadgroups |
+| ---- | ------------------------------ | ------------ |
+| x    | 1 / 32                         | 1            |
+| y    | 1 / 32                         | 1            |
+| z    | 1,048,576 / 1                  | 1,048,576    |
+
+Each covers one position, so each holds one thread, and a kernel reading
+`[[threads_per_threadgroup]]` gets `(1, 1, 1)`. That one thread is a SIMD-group
+of its own, so 31 of every 32 lanes have nothing to do.
+
 ### The size of a threadgroup
 
-A dispatch chooses its threadgroup size, up to the kernel's limit. Apple's
+A dispatch chooses its threadgroup size, up to the kernel's limit, which the
+pipeline reports as `maxTotalThreadsPerThreadgroup` (see Occupancy). Apple's
 "Calculating threadgroup and grid sizes" shows how to launch the largest one.
 The WWDC22 talk recommends small ones, to balance the work between cores:
 
@@ -105,8 +196,36 @@ the same thing a warp or a wavefront.
 `threadExecutionWidth` is the size of a SIMD-group, and it's 32 on every Apple
 GPU.
 
-A SIMD-group is always a run of 32 consecutive threads, counted along `x`
-first. Each thread can read where it sits:
+Apple's article:
+
+> Although threadgroups can be multidimensional, SIMD groups are 1D.
+
+A threadgroup is laid out in a line before it's cut into SIMD-groups. Each
+thread's place in that line is its `thread_index_in_threadgroup`, `x` first,
+then `y`, then `z`:
+
+```
+index = x + y · width + z · width · height
+```
+
+Indices 0–31 are SIMD-group 0, 32–63 are SIMD-group 1, and so on. Apple says
+"the division of threadgroups into SIMD groups is defined by Metal", and on
+this GPU it is exactly this line, for every shape tried:
+
+| Threadgroup  | One SIMD-group covers                 |
+| ------------ | ------------------------------------- |
+| 32 × 32      | one row                               |
+| 16 × 16      | two rows                              |
+| 8 × 8 × 4    | four rows of one `z` slice            |
+| 4 × 4 × 64   | two `z` slices                        |
+
+Apple's own example is a 8 × 4 threadgroup on a GPU with 16-thread SIMD-groups:
+"each SIMD group constitutes 2 rows in the threadgroup."
+
+A threadgroup with fewer threads than a SIMD-group still takes a whole one, and
+its other lanes have nothing to do (Partial threadgroups).
+
+Each thread can read where it sits:
 
 ```metal
 uint sg   [[simdgroup_index_in_threadgroup]]   // which SIMD-group
@@ -171,10 +290,9 @@ bytes arrive in a few blocks, and every byte fetched gets used. When they read
 floats far apart, each float sits in a different block. Each thread needs a
 block of its own, uses 4 bytes of it, and the rest is wasted.
 
-While neighbouring threads read less than a block apart, they share blocks, and the
-farther apart they read, the more blocks a SIMD-group fetches. Once they read a
-block or more apart, each thread fetches a block of its own, and spreading the
-reads farther fetches no more.
+The farther apart neighbouring threads read, the more blocks a SIMD-group
+fetches, up to one block per thread. From there on, spreading the reads farther
+costs no more.
 
 This is why Apple's recipe makes 2D threadgroups one SIMD-group wide. Each row
 of the threadgroup is then one SIMD-group, and in C order the elements of a row
@@ -425,6 +543,14 @@ The GPU raises its clock only once it has been busy for a while, so a run after
 a pause is slower than the same run back to back. The sweep's numbers are the
 median of runs repeated back to back for a second, from the second half, after
 the clock has settled. The script is in Reproducing the numbers.
+
+Timed from Python, every run includes the fixed cost of a dispatch (The CPU
+and the GPU). The command buffer also records the GPU's own time:
+
+> You can calculate how much time the GPU spends running a command buffer by
+> subtracting this value from `gpuEndTime`.
+
+Both times stay at 0 until the GPU finishes, so they're read after waiting.
 
 ## The CPU and the GPU
 

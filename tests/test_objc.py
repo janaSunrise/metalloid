@@ -55,6 +55,11 @@ def test_from_str_round_trips() -> None:
         assert to_str(from_str("héllo")) == "héllo"
 
 
+def test_from_str_rejects_nul() -> None:
+    with AutoreleasePool(), pytest.raises(ValueError, match="null character"):
+        from_str("a\0b")
+
+
 def test_to_str_rejects_nil() -> None:
     with pytest.raises(ValueError, match="nil"):
         to_str(None)

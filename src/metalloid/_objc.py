@@ -140,9 +140,14 @@ def from_str(text: str) -> int:
 
     The string is autoreleased: use it inside `AutoreleasePool`.
 
+    https://developer.apple.com/documentation/foundation/nsstring/stringwithutf8string:
+
     Raises:
-        ValueError: If Foundation can't make an ``NSString`` from ``text``.
+        ValueError: If ``text`` holds a NUL character, where Foundation would
+            end the string, or Foundation can't make an ``NSString`` from it.
     """
+    if "\0" in text:
+        raise ValueError("embedded null character")
     string = send(
         get_class("NSString"),
         "stringWithUTF8String:",

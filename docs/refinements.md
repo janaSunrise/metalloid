@@ -59,7 +59,7 @@
       past the end, with no error.
 - [x] `make_string` in `tests/test_objc.py` runs without a pool, leaks, and
       duplicates `from_str`. The tests use `from_str` in a pool.
-- [ ] `from_str` stops at a NUL character: `from_str("a\0b")` is `"a"`. Raise
+- [x] `from_str` stops at a NUL character: `from_str("a\0b")` is `"a"`. Raise
       `ValueError` instead, as Python's own C-facing functions do
       (`os.stat("a\0b")`: "embedded null character").
 - [ ] Kernels compile with fast math. `compile` passes `options: nil`, and

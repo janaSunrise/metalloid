@@ -278,6 +278,7 @@ class Device:
         https://developer.apple.com/documentation/metal/mtldevice/makelibrary(source:options:)
 
         Raises:
+            ValueError: If ``source`` holds a NUL character.
             CompileError: If the source doesn't compile.
         """
         with AutoreleasePool():
@@ -527,6 +528,7 @@ class Library:
         https://developer.apple.com/documentation/metal/mtldevice/makecomputepipelinestate(function:)
 
         Raises:
+            ValueError: If ``name`` holds a NUL character.
             KernelNotFoundError: If the library has no kernel called ``name``.
             CompileError: If Metal can't build a pipeline for it.
         """

@@ -70,6 +70,25 @@ def _sizes(value: SupportsIndex | Sequence[SupportsIndex]) -> tuple[int, ...]:
     return (operator.index(value),)
 
 
+def _checked_args(
+    args: Iterable["Buffer | np.generic"],
+) -> tuple["Buffer | np.generic", ...]:
+    """Return ``args`` as a tuple, checked so that encoding them can't fail.
+
+    Raises:
+        TypeError: If an argument isn't a `Buffer` or a NumPy scalar. A Python
+            ``float`` or ``int`` has no size the kernel can rely on.
+    """
+    args = tuple(args)  # A generator could only be read once.
+    for arg in args:
+        if not isinstance(arg, Buffer | np.generic):
+            raise TypeError(
+                f"expected a Buffer or a NumPy scalar such as np.float32(2.5), "
+                f"got {type(arg).__name__}"
+            )
+    return args
+
+
 def _threadgroup(kernel: "Kernel", grid: tuple[int, int, int]) -> _MTLSize:
     """Return the largest threadgroup for ``kernel`` that fits in ``grid``.
 
@@ -285,26 +304,16 @@ class Device:
             MetalError: If Metal can't encode the work, or the GPU fails to
                 run it.
         """
+        # Metal aborts the process if an encoder is freed before endEncoding,
+        # so everything that can fail happens before there is one.
+        args = _checked_args(args)
         grid = _sizes(threads)
         if not 1 <= len(grid) <= 3 or min(grid) < 1:
             raise ValueError(f"threads takes 1 to 3 sizes of at least 1, got {threads}")
 
-        # Metal aborts the process if an encoder is freed before endEncoding,
-        # so everything that can fail happens before there is one.
-        # args is read twice below. A generator would be empty the second time,
-        # so it's converted.
-        args = tuple(args)
-        for arg in args:
-            if not isinstance(arg, Buffer | np.generic):
-                raise TypeError(
-                    f"expected a Buffer or a NumPy scalar such as np.float32(2.5), "
-                    f"got {type(arg).__name__}"
-                )
-
         width, height, depth = grid + (1,) * (3 - len(grid))
         size = _MTLSize(width, height, depth)
         if threadgroup is None:
-            # Determine the size automatically.
             group = _threadgroup(kernel, (width, height, depth))
         else:
             group = self._checked_threadgroup(kernel, threadgroup, len(grid))

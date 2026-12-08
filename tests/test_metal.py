@@ -4,8 +4,7 @@ from ctypes import c_float, c_void_p
 import numpy as np
 import pytest
 
-from metalloid import CompileError, Device, KernelNotFoundError
-from metalloid._metal import Buffer
+from metalloid import Buffer, CompileError, Device, KernelNotFoundError
 from metalloid._objc import send
 
 ADD = """
@@ -59,6 +58,20 @@ def test_array_keeps_buffer_alive() -> None:
     assert alive() is not None
     del array
     assert alive() is None
+
+
+def test_numpy_reads_buffers_directly() -> None:
+    buffer = Device().new_buffer_from(np.arange(6, dtype=np.float32).reshape(2, 3))
+    array = np.asarray(buffer)
+    assert array.dtype == np.float32
+    np.testing.assert_array_equal(array, [[0, 1, 2], [3, 4, 5]])
+
+
+def test_structured_buffer_keeps_its_fields() -> None:
+    points = np.zeros(2, dtype=[("x", np.float32), ("y", np.float32)])
+    points["y"] = [1, 2]
+    buffer = Device().new_buffer_from(points)
+    np.testing.assert_array_equal(buffer.numpy()["y"], [1, 2])
 
 
 def test_new_buffer_from_copies_array() -> None:
@@ -127,8 +140,13 @@ def test_compile_error_carries_compiler_message() -> None:
 
 
 def test_missing_kernel_raises() -> None:
-    with pytest.raises(KernelNotFoundError, match="nope"):
+    with pytest.raises(KernelNotFoundError, match=r"'nope', the library has \['add'\]"):
         Device().compile(ADD).kernel("nope")
+
+
+def test_kernel_builds_its_pipeline_once() -> None:
+    library = Device().compile(ADD)
+    assert library.kernel("add") is library.kernel("add")
 
 
 def test_function_names_are_sorted() -> None:

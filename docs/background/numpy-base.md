@@ -27,7 +27,7 @@ own argument:
 buf = Device().new_buffer(4, np.float32)
 sys.getrefcount(buf)                  # 2: our variable
 
-arr = np.frombuffer(buf, dtype=np.float32)
+arr = np.asarray(buf)
 sys.getrefcount(buf)                  # 3: our variable and arr.base
 arr.base is buf                       # True
 
@@ -35,20 +35,16 @@ del arr
 sys.getrefcount(buf)                  # 2: back to our variable
 ```
 
-## What `np.frombuffer` does
+## What `np.asarray` does
 
-1. Asks the object for its memory. For a `Buffer`, Python calls
-   `buf.__buffer__()`, which returns a `memoryview` over the bytes.
-2. Reads the address and size from it and builds an array over those bytes,
-   without copying.
+1. Reads the object's `__array_interface__`: the address of its memory, a
+   shape, and a dtype.
+2. Builds an array over the memory at that address, without copying.
 3. Stores the object in the array's `base`.
 4. When the array is freed, drops `base`, and the object's count goes down.
 
-Step 3 is what keeps the `Buffer` alive, not the `memoryview` from step 1.
-That view is over a ctypes array laid on the address, and it holds the address
-only. Python protects `memoryview(buf)` the same way NumPy does: the view it
-returns holds a wrapper that refers to `buf`. Calling `buf.__buffer__()`
-directly skips both, and the view it returns doesn't keep `buf` alive.
+Step 3 is what keeps the `Buffer` alive. The dict from step 1 holds the
+address only, as an `int`.
 
 ## Why a bare address isn't enough
 
@@ -58,7 +54,7 @@ but it is a ctypes array that holds only that number:
 
 ```mermaid
 flowchart LR
-    a1[array from frombuffer] -- base --> b1[Buffer] --> m1[MTLBuffer]
+    a1[array from asarray] -- base --> b1[Buffer] --> m1[MTLBuffer]
     a2[array from an address] -- base --> c2[ctypes array] -. only a number .-> m2[(memory)]
 ```
 

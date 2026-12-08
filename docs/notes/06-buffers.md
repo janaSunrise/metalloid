@@ -4,6 +4,7 @@ Sources:
 - [`newBufferWithLength:options:`](https://developer.apple.com/documentation/metal/mtldevice/makebuffer(length:options:))
 - [Python: emulating buffer types](https://docs.python.org/3/reference/datamodel.html#emulating-buffer-types)
 - [`numpy.frombuffer`](https://numpy.org/doc/stable/reference/generated/numpy.frombuffer.html)
+- [NumPy: the array interface protocol](https://numpy.org/doc/stable/reference/arrays.interface.html)
 
 ## What a buffer is
 
@@ -83,15 +84,13 @@ buffer, so nothing keeps the buffer alive.
 
 **The array needs to hold on to the buffer itself.**
 
-### How Python lends memory
+### How NumPy borrows memory
 
 Python frees an object once nothing refers to it. So to keep the buffer alive,
 the array only has to refer to it.
 
-Python already has a way for one object to use another's memory: the *buffer
-protocol*. It's a standard request, "let me use your raw bytes", and `bytes`,
-`bytearray`, and NumPy arrays all answer it. When NumPy borrows memory this
-way, it keeps a reference to the lender:
+NumPy can build an array over memory another object owns, without copying, and
+it keeps a reference to that owner:
 
 ```py
 data = bytearray(4)                           # bytearray(b'\x00\x00\x00\x00')
@@ -106,29 +105,69 @@ documentation says it in one line:
 
 > This function creates a view into the original object.
 
+An object can offer its memory to NumPy in two ways.
+
+**The buffer protocol** is Python's standard request, "let me use your raw
+bytes". `bytes`, `bytearray`, and NumPy arrays answer it, and a class of our
+own answers it by defining `__buffer__`, which returns a `memoryview`. The
+view says how to read the bytes, but one laid over an address with ctypes
+says only "unsigned bytes" (format `"<B"`). A `Buffer` that answered this
+way gave NumPy 12 bytes where it held 3 floats:
+
+```py
+np.asarray(buffer)    # array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], dtype=uint8)
+```
+
+So every NumPy function handed a buffer, such as `np.sum(buffer)`, worked on
+bytes without complaint.
+
+**The array interface** describes the memory the way NumPy sees an array:
+
+> `__array_interface__`: a Python dictionary containing the shape, the element
+> type, and optionally, the data buffer address and the strides of an
+> array-like object
+
+When an object offers both, NumPy uses the buffer protocol, so `Buffer` offers
+only the array interface.
+
 ### Making `Buffer` a lender
 
-A class of our own answers the same request by defining `__buffer__`:
-
-> `object.__buffer__(self, flags)`: Called when a buffer is requested from
-> *self* \[...\] The method must return a `memoryview` object.
-
-A `memoryview` is Python's handle on a block of raw memory. `Buffer` returns
-one over the bytes at `contents`:
+For a buffer of 3 float32s:
 
 ```py
 class Buffer:
-    def __buffer__(self, flags):
-        return memoryview(the 16 bytes at contents)
+    @property
+    def __array_interface__(self):
+        return {
+            "version": 3,
+            "data": (contents, False),
+            "shape": (3,),
+            "typestr": "<f4",            # little-endian, 4-byte float
+            "descr": [("", "<f4")],      # the fields of a structured dtype
+        }
 
     def numpy(self):
-        return np.frombuffer(self, dtype=self.dtype).reshape(self.shape)
+        return np.asarray(self)
 ```
 
-`np.frombuffer(self)` asks the `Buffer` for its memory, Python calls
-`__buffer__`, and the array that comes back refers to the `Buffer`, exactly as
-it referred to `data` above. The `dtype` and `shape` are the ones the buffer
-was made with (note 09).
+`data` is the address, and a flag:
+
+> The second entry in the tuple is a read-only flag (true means the data area
+> is read-only).
+
+With no `strides`, the memory is in C order, the order `new_buffer_from` copies
+it in (note 09):
+
+> The default is `None` which implies a C-style contiguous memory buffer.
+
+`np.asarray(buffer)` reads the dict and builds a `float32` array of shape
+`(3,)` over the memory at `contents`. Like `frombuffer`, it keeps the `Buffer`
+in the array's `base`, so the array refers to it. The `dtype` and `shape` are
+the ones the buffer was made with (note 09).
+
+NumPy trusts the dict. If its shape were larger than what Metal allocated, the
+array would reach past the end with no error. So a `Buffer`'s `shape` and
+`dtype` are read-only.
 
 ### The chain
 
@@ -139,8 +178,7 @@ flowchart LR
     array[NumPy array] -- refers to --> buffer[Buffer] --> object[Object] --> mtl[MTLBuffer]
 ```
 
-The array from `numpy()` reaches the `Buffer` through one extra array that
-`reshape` creates, but the chain still ends at the `Buffer`.
+`buffer.numpy().base is buffer`: the array refers to the `Buffer` directly.
 
 How `base` holds the reference: [How a NumPy array keeps its memory alive](../background/numpy-base.md).
 

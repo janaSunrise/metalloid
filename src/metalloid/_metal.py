@@ -7,7 +7,6 @@ from ctypes import (
     byref,
     c_bool,
     c_char_p,
-    c_ubyte,
     c_uint64,
     c_ulong,
     c_void_p,
@@ -444,17 +443,13 @@ class Device:
 class Buffer:
     """GPU memory shaped like a NumPy array, shared by the CPU and GPU.
 
-    Make one with `Device.new_buffer` or `Device.new_buffer_from`. Its memory
-    is freed once the buffer and every array `numpy` returned are gone.
+    Make one with `Device.new_buffer` or `Device.new_buffer_from`. NumPy reads
+    it as an array without copying: ``np.asarray(buffer)``, or `numpy`. Its
+    memory is freed once the buffer and every array over it are gone.
     `Device.run` waits for the GPU, so the memory is safe to read and write
     once it returns.
 
     https://developer.apple.com/documentation/metal/mtlbuffer
-
-    Attributes:
-        shape: The array's shape.
-        dtype: The array's element type.
-        nbytes: The buffer's size in bytes.
     """
 
     def __init__(
@@ -466,41 +461,69 @@ class Buffer:
         assert contents is not None, "contents is nonnull in MTLBuffer.h"
 
         self._contents = contents
-        self.shape = shape
-        self.dtype = dtype
-        self.nbytes = math.prod(shape) * dtype.itemsize
+        self._shape = shape
+        self._dtype = dtype
 
     def __repr__(self) -> str:
         return f"<Buffer {self.shape} {self.dtype}>"
 
-    def __buffer__(self, flags: int, /) -> memoryview:
-        """Expose the buffer's memory to the buffer protocol.
+    @property
+    def shape(self) -> tuple[int, ...]:
+        """The array's shape."""
+        return self._shape
 
-        ``c_ubyte * nbytes`` is the C type ``unsigned char[nbytes]``.
-        ``from_address`` lays it over the buffer's memory without allocating
-        or copying, and ``memoryview`` wraps that for the protocol.
+    @property
+    def dtype(self) -> np.dtype[Any]:
+        """The array's element type."""
+        return self._dtype
 
-        The bytes carry no type; `numpy` gives them one. The view's format is
-        ``"<B"``, which ``memoryview`` can't assign items through, so read and
-        write through `numpy`.
+    @property
+    def ndim(self) -> int:
+        """The number of dimensions."""
+        return len(self._shape)
+
+    @property
+    def size(self) -> int:
+        """The number of elements."""
+        return math.prod(self._shape)
+
+    @property
+    def nbytes(self) -> int:
+        """The buffer's size in bytes."""
+        return self.size * self._dtype.itemsize
+
+    @property
+    def __array_interface__(self) -> dict[str, Any]:
+        """Describe the buffer's memory to NumPy: its address, shape and dtype.
+
+        NumPy builds an array over the memory without copying, and keeps the
+        buffer in the array's ``base``, so the array keeps it alive.
+
+        https://numpy.org/doc/stable/reference/arrays.interface.html
         """
-        return memoryview((c_ubyte * self.nbytes).from_address(self._contents))
+        return {
+            "version": 3,
+            "data": (self._contents, False),  # False: not read-only
+            "shape": self._shape,
+            "typestr": self._dtype.str,
+            "descr": self._dtype.descr,  # a structured dtype's fields
+        }
 
     def numpy(self) -> npt.NDArray[Any]:
         """Return a NumPy array over the buffer's memory, without copying.
 
-        Writes to the array are writes to the buffer. The array keeps the
-        buffer alive. To read the bytes as another type, use the array's
-        ``view``.
+        The same as ``np.asarray(buffer)``. Writes to the array are writes to
+        the buffer, and the array keeps the buffer alive. To read the bytes as
+        another type, use the array's ``view``.
         """
-        return np.frombuffer(self, dtype=self.dtype).reshape(self.shape)
+        return np.asarray(self)
 
 
 class Library:
     """Compiled kernels, from `Device.compile`.
 
-    Each call to `kernel` builds a new
-    pipeline, so keep the `Kernel` it returns rather than asking again.
+    `kernel` builds each kernel's pipeline once, on its first call for that
+    name, and returns the same `Kernel` after that.
 
     https://developer.apple.com/documentation/metal/mtllibrary
     """
@@ -509,6 +532,7 @@ class Library:
         """Wrap the ``MTLLibrary`` in ``obj``. Use `Device.compile`."""
         self._device = device
         self._obj = obj
+        self._kernels: dict[str, Kernel] = {}
 
     def __repr__(self) -> str:
         return f"<Library {self.function_names!r}>"
@@ -532,6 +556,9 @@ class Library:
     def kernel(self, name: str) -> "Kernel":
         """Return the kernel function ``name``, ready to run.
 
+        Building a pipeline takes milliseconds, so the first call for
+        ``name`` builds it and later calls return the same `Kernel`.
+
         https://developer.apple.com/documentation/metal/mtllibrary/makefunction(name:)
         https://developer.apple.com/documentation/metal/mtldevice/makecomputepipelinestate(function:)
 
@@ -540,6 +567,9 @@ class Library:
             KernelNotFoundError: If the library has no kernel called ``name``.
             CompileError: If Metal can't build a pipeline for it.
         """
+        if (kernel := self._kernels.get(name)) is not None:
+            return kernel
+
         with AutoreleasePool():
             ptr = send(
                 self._obj.ptr,
@@ -549,7 +579,9 @@ class Library:
                 argtypes=(c_void_p,),
             )
             if ptr is None:
-                raise KernelNotFoundError(f"no kernel named {name!r} in the library")
+                raise KernelNotFoundError(
+                    f"no kernel named {name!r}, the library has {self.function_names}"
+                )
             function = Object(ptr, owned=True)
 
             error = c_void_p()
@@ -564,7 +596,9 @@ class Library:
             if ptr is None:
                 raise CompileError(_describe(error.value))
 
-        return Kernel(Object(ptr, owned=True), name)
+        kernel = Kernel(Object(ptr, owned=True), name)
+        self._kernels[name] = kernel
+        return kernel
 
 
 class Kernel:

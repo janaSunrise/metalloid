@@ -124,8 +124,7 @@ this particular GPU, and building it costs time.
 > and build each pipeline state. However, you can quickly use and reuse each
 > pipeline state throughout your app's lifetime.
 
-So build a `Kernel` once and keep it. The pipeline also reports two limits
-we'll need to run it:
+The pipeline also reports two limits we'll need to run it:
 
 | Property                        | This M1 Pro | Meaning                               |
 | ------------------------------- | ----------- | ------------------------------------- |

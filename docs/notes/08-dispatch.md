@@ -14,11 +14,20 @@ is the encode, commit, wait from note 00. It involves three objects:
 
 ```mermaid
 flowchart LR
-    q[command queue] -- commandBuffer --> cb[command buffer]
+    dev[device] -- newComputePipelineStateWithFunction --> ps[pipeline state]
+    dev -- newCommandQueue --> q[command queue]
+    q -- commandBuffer --> cb[empty command buffer]
     cb -- computeCommandEncoder --> enc[encoder]
-    enc -- "encode: pipeline, buffers, threads" --> cb
-    cb -- "commit, then wait" --> gpu[GPU runs it]
+    ps -. "1. setComputePipelineState" .-> enc
+    buf[buffers] -. "2. setBuffer" .-> enc
+    sizes[grid and threadgroup sizes] -. "3. dispatchThreads" .-> enc
+    enc -- "4. endEncoding" --> full[command buffer with the dispatch]
+    full -- "5. commit" --> gpu[GPU runs it while Python waits]
 ```
+
+A solid arrow is a message sent to the object it starts from. A dotted arrow is
+a message sent to the object it points at, with the object it starts from as
+the argument.
 
 | Object         | What it is                               | How long it lives          |
 | -------------- | ---------------------------------------- | -------------------------- |

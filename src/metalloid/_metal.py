@@ -1,6 +1,7 @@
 import ctypes
 import math
-from collections.abc import Sequence
+import operator
+from collections.abc import Iterable, Sequence
 from ctypes import (
     Structure,
     byref,
@@ -12,7 +13,7 @@ from ctypes import (
     c_void_p,
 )
 from functools import cached_property
-from typing import Any
+from typing import Any, SupportsIndex
 
 import numpy as np
 import numpy.typing as npt
@@ -56,6 +57,17 @@ def _describe(error: int | None) -> str:
     if error is None:
         return "Metal reported no error description"
     return to_str(send(error, "localizedDescription", restype=c_void_p))
+
+
+def _sizes(value: SupportsIndex | Sequence[SupportsIndex]) -> tuple[int, ...]:
+    """Return ``value`` as a tuple of sizes, one for a bare int.
+
+    Raises:
+        TypeError: If a size isn't an integer, such as ``2.0``.
+    """
+    if isinstance(value, Sequence):
+        return tuple(operator.index(size) for size in value)
+    return (operator.index(value),)
 
 
 def _threadgroup(kernel: "Kernel", grid: tuple[int, int, int]) -> _MTLSize:
@@ -134,28 +146,39 @@ class Device:
         """Return the bytes a buffer of ``shape`` and ``dtype`` needs.
 
         Raises:
-            TypeError: If ``dtype`` holds Python objects.
-            ValueError: If the buffer would hold no bytes, or more than
-                `max_buffer_length`.
+            TypeError: If ``dtype`` holds Python objects, or isn't in the
+                machine's byte order.
+            ValueError: If a dimension is negative, or the buffer would hold
+                no bytes or more than `max_buffer_length`.
         """
         if dtype.hasobject:
             raise TypeError(f"the GPU can't read Python objects, got dtype {dtype}")
+        if not dtype.isnative:
+            raise TypeError(
+                f"the GPU reads the machine's byte order, got dtype {dtype.str!r}"
+            )
+        if any(size < 0 for size in shape):
+            raise ValueError(f"dimensions can't be negative, got {shape}")
+
         nbytes = math.prod(shape) * dtype.itemsize
         limit = self.max_buffer_length
         if not 0 < nbytes <= limit:
             raise ValueError(f"a buffer holds 1 to {limit} bytes, got {nbytes}")
         return nbytes
 
-    def new_buffer(self, shape: int | Sequence[int], dtype: npt.DTypeLike) -> "Buffer":
+    def new_buffer(
+        self, shape: SupportsIndex | Sequence[SupportsIndex], dtype: npt.DTypeLike
+    ) -> "Buffer":
         """Allocate a zeroed buffer of ``shape`` and ``dtype``, like `numpy.zeros`.
 
         Raises:
-            TypeError: If ``dtype`` holds Python objects.
-            ValueError: If the buffer would hold no bytes, or more than
-                `max_buffer_length`.
+            TypeError: If a dimension isn't an integer, or ``dtype`` holds
+                Python objects or isn't in the machine's byte order.
+            ValueError: If a dimension is negative, or the buffer would hold
+                no bytes or more than `max_buffer_length`.
             AllocationError: If Metal can't allocate it.
         """
-        shape = (shape,) if isinstance(shape, int) else tuple(shape)
+        shape = _sizes(shape)
         dtype = np.dtype(dtype)
         nbytes = self._nbytes(shape, dtype)
 
@@ -177,9 +200,9 @@ class Device:
         """Allocate a buffer holding a copy of ``array``, with its shape and dtype.
 
         Raises:
-            TypeError: If ``array`` isn't a NumPy array, or holds Python
-                objects. A list would become ``float64`` or ``int64``, which
-                rarely match the kernel's types.
+            TypeError: If ``array`` isn't a NumPy array, holds Python objects,
+                or isn't in the machine's byte order. A list would become
+                ``float64`` or ``int64``, which rarely match the kernel's types.
             ValueError: If ``array`` is empty, or larger than
                 `max_buffer_length`.
             AllocationError: If Metal can't allocate it.
@@ -231,9 +254,9 @@ class Device:
     def run(
         self,
         kernel: "Kernel",
-        args: Sequence["Buffer | np.generic"],
-        threads: int | tuple[int, ...],
-        threadgroup: int | tuple[int, ...] | None = None,
+        args: Iterable["Buffer | np.generic"],
+        threads: SupportsIndex | Sequence[SupportsIndex],
+        threadgroup: SupportsIndex | Sequence[SupportsIndex] | None = None,
     ) -> None:
         """Run ``kernel`` on a grid of GPU threads and wait until it finishes.
 
@@ -253,19 +276,24 @@ class Device:
         as one that shares threadgroup memory.
 
         Raises:
-            TypeError: If an argument is neither. A Python ``float`` or
-                ``int`` has no size the kernel can rely on.
+            TypeError: If an argument is neither: a Python ``float`` or
+                ``int`` has no size the kernel can rely on. Or if a size in
+                ``threads`` or ``threadgroup`` isn't an integer.
             ValueError: If ``threads`` has more than 3 sizes, or one below 1.
                 If ``threadgroup`` has a different number of sizes, one below
                 1, or more threads than the kernel or device allows.
             MetalError: If Metal can't encode the work, or the GPU fails to
                 run it.
         """
-        grid = (threads,) if isinstance(threads, int) else tuple(threads)
+        grid = _sizes(threads)
         if not 1 <= len(grid) <= 3 or min(grid) < 1:
             raise ValueError(f"threads takes 1 to 3 sizes of at least 1, got {threads}")
 
-        # Metal aborts the process if an encoder is freed before endEncoding.
+        # Metal aborts the process if an encoder is freed before endEncoding,
+        # so everything that can fail happens before there is one.
+        # args is read twice below. A generator would be empty the second time,
+        # so it's converted.
+        args = tuple(args)
         for arg in args:
             if not isinstance(arg, Buffer | np.generic):
                 raise TypeError(
@@ -274,6 +302,7 @@ class Device:
                 )
 
         width, height, depth = grid + (1,) * (3 - len(grid))
+        size = _MTLSize(width, height, depth)
         if threadgroup is None:
             # Determine the size automatically.
             group = _threadgroup(kernel, (width, height, depth))
@@ -319,7 +348,7 @@ class Device:
             send(
                 encoder,
                 "dispatchThreads:threadsPerThreadgroup:",
-                _MTLSize(width, height, depth),
+                size,
                 group,
                 restype=None,
                 argtypes=(_MTLSize, _MTLSize),
@@ -335,16 +364,20 @@ class Device:
                 raise MetalError(_describe(error))
 
     def _checked_threadgroup(
-        self, kernel: "Kernel", threadgroup: int | tuple[int, ...], dimensions: int
+        self,
+        kernel: "Kernel",
+        threadgroup: SupportsIndex | Sequence[SupportsIndex],
+        dimensions: int,
     ) -> _MTLSize:
         """Return ``threadgroup`` as an ``MTLSize``, checked against the limits.
 
         Raises:
+            TypeError: If a size isn't an integer.
             ValueError: If ``threadgroup`` doesn't have ``dimensions`` sizes of
                 at least 1, or has more threads than ``kernel`` allows in
                 total or the device allows along a side.
         """
-        sizes = (threadgroup,) if isinstance(threadgroup, int) else tuple(threadgroup)
+        sizes = _sizes(threadgroup)
         if len(sizes) != dimensions or min(sizes) < 1:
             raise ValueError(
                 f"threadgroup takes {dimensions} sizes of at least 1, as threads "
@@ -361,7 +394,9 @@ class Device:
             )
         sides = self.max_threads_per_threadgroup
         if any(size > side for size, side in zip(sizes, sides, strict=True)):
-            raise ValueError(f"a threadgroup is at most {sides} threads, got {sizes}")
+            raise ValueError(
+                f"a threadgroup's sides are at most {sides} threads, got {sizes}"
+            )
 
         return _MTLSize(*sizes)
 

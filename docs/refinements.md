@@ -38,10 +38,9 @@
       `new_buffer_from(array)` (note 09).
 - [ ] `Library` reaches into `Device._obj`. Classes shouldn't use each other's
       private attributes.
-- [ ] `new_buffer` and `run` reject `np.int64` sizes: both use
-      `isinstance(x, int)`. One helper with `operator.index` fixes both.
-      `run`'s `threads` is also annotated `tuple[int, ...]`, but takes any
-      sequence.
+- [x] `new_buffer` and `run` rejected `np.int64` sizes: both used
+      `isinstance(x, int)`. One helper, `_sizes`, takes anything
+      `operator.index` does, and the sizes are annotated `SupportsIndex`.
 - [ ] `np.str_` passes `run`'s scalar check, since it's an `np.generic`.
 - [x] `run` takes `threadgroup=`, for kernels written for one size. It's
       checked against the kernel's and the device's limits before encoding
@@ -66,10 +65,15 @@
 - [ ] Kernels compile with fast math. `compile` passes `options: nil`, and
       `metal::sin` gave the same results as `fast::sin`: 8.8e-5 error against
       1.0e-7 for `precise::sin`. Default to precise math.
-- [ ] `new_buffer((-2, -3), …)` allocates: `_nbytes` checks only the product.
-      `numpy()` then fails. Reject each negative dimension.
-- [ ] A dtype in non-native byte order, such as `>f4`, is accepted. The GPU
-      reads little-endian. Reject it in `_nbytes`.
+- [x] `new_buffer((-2, -3), …)` allocated: `_nbytes` checked only the
+      product. It rejects each negative dimension now.
+- [x] A dtype in non-native byte order, such as `>f4`, was accepted, and the
+      GPU read it wrong. `_nbytes` rejects it.
+- [x] A float in `threads` with `threadgroup=` aborted the process: the grid's
+      `MTLSize` was built after the encoder existed. Sizes must be integers,
+      and both sizes are built before encoding.
+- [x] `run` with `args` as a generator bound nothing: the type check used it
+      up. `run` makes a tuple first.
 - [ ] The test that ran the whole API under `OBJC_DEBUG_MISSING_POOLS` was
       removed: about one run in 30 it reported an `AGXG13XDevice`
       autoreleased with no pool. Find which thread does it.

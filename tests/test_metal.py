@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from metalloid import CompileError, Device, KernelNotFoundError
+from metalloid._metal import Buffer
 from metalloid._objc import send
 
 ADD = """
@@ -101,6 +102,19 @@ def test_new_buffer_rejects_more_than_max() -> None:
         device.new_buffer(device.max_buffer_length + 1, np.uint8)
 
 
+def test_new_buffer_rejects_negative_dimensions() -> None:
+    with pytest.raises(ValueError, match="negative"):
+        Device().new_buffer((-2, -3), np.float32)
+
+
+def test_buffers_reject_non_native_byte_order() -> None:
+    device = Device()
+    with pytest.raises(TypeError, match="byte order"):
+        device.new_buffer(4, ">f4")
+    with pytest.raises(TypeError, match="byte order"):
+        device.new_buffer_from(np.ones(4, ">f4"))
+
+
 def test_kernel_reports_thread_limits() -> None:
     kernel = Device().compile(ADD).kernel("add")
     assert kernel.thread_execution_width > 0
@@ -163,6 +177,44 @@ def test_run_rejects_python_numbers(number: float) -> None:
     x, y = device.new_buffer(4, np.float32), device.new_buffer(4, np.float32)
     with pytest.raises(TypeError, match="NumPy scalar"):
         device.run(saxpy, [number, x, y], threads=4)  # type: ignore[list-item]
+
+
+def test_run_binds_args_from_a_generator() -> None:
+    device = Device()
+    saxpy = device.compile(SAXPY).kernel("saxpy")
+    x = device.new_buffer_from(np.ones(4, np.float32))
+    y = device.new_buffer(4, np.float32)
+
+    bound: list[Buffer | np.generic] = [np.float32(3), x, y]
+    args = (arg for arg in bound)
+    device.run(saxpy, args, threads=4)
+
+    np.testing.assert_array_equal(y.numpy(), [3, 3, 3, 3])
+
+
+def test_numpy_integers_are_sizes() -> None:
+    device = Device()
+    saxpy = device.compile(SAXPY).kernel("saxpy")
+    four = np.int64(4)
+    x = device.new_buffer_from(np.ones(4, np.float32))
+    y = device.new_buffer(four, np.float32)
+
+    device.run(saxpy, [np.float32(3), x, y], threads=four, threadgroup=four)
+
+    np.testing.assert_array_equal(y.numpy(), [3, 3, 3, 3])
+
+
+@pytest.mark.parametrize(
+    ("threads", "threadgroup"), [((4.0, 2), (2, 2)), ((4, 2), (2.0, 2)), (4.0, None)]
+)
+def test_run_rejects_non_integer_sizes(
+    threads: tuple[float, ...] | float, threadgroup: tuple[float, ...] | None
+) -> None:
+    device = Device()
+    add = device.compile(ADD).kernel("add")
+    buffers = [device.new_buffer(8, np.float32) for _ in range(3)]
+    with pytest.raises(TypeError, match="integer"):
+        device.run(add, buffers, threads, threadgroup)  # type: ignore[arg-type]
 
 
 POSITION = """

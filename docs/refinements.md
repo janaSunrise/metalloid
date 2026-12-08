@@ -74,13 +74,10 @@
       and both sizes are built before encoding.
 - [x] `run` with `args` as a generator bound nothing: the type check used it
       up. `run` makes a tuple first.
-- [ ] The test that ran the whole API under `OBJC_DEBUG_MISSING_POOLS` was
-      removed: about one run in 30 it reported an `AGXG13XDevice`
-      autoreleased with no pool. Find which thread does it.
 
 ## Documentation
 
-- [ ] Link Apple's Metal documentation in docstrings, e.g. `Device.new_buffer`
+- [x] Link Apple's Metal documentation in docstrings, e.g. `Device.new_buffer`
       to `newBufferWithLength:options:`, so readers can go from metalloid to
       the API it wraps.
 

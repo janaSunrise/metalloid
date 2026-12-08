@@ -107,10 +107,15 @@ def _threadgroup(kernel: "Kernel", grid: tuple[int, int, int]) -> _MTLSize:
 
 
 class Device:
-    """The system's default GPU."""
+    """The system's default GPU.
+
+    https://developer.apple.com/documentation/metal/mtldevice
+    """
 
     def __init__(self) -> None:
         """Open the default GPU.
+
+        https://developer.apple.com/documentation/metal/mtlcreatesystemdefaultdevice()
 
         Raises:
             MetalError: If the system has no Metal device.
@@ -132,32 +137,47 @@ class Device:
 
     @cached_property
     def name(self) -> str:
-        """The GPU's full name."""
+        """The GPU's full name.
+
+        https://developer.apple.com/documentation/metal/mtldevice/name
+        """
         with AutoreleasePool():
             return to_str(send(self._obj.ptr, "name", restype=c_void_p))
 
     @cached_property
     def has_unified_memory(self) -> bool:
-        """Whether the GPU shares its memory with the CPU."""
+        """Whether the GPU shares its memory with the CPU.
+
+        https://developer.apple.com/documentation/metal/mtldevice/hasunifiedmemory
+        """
         with AutoreleasePool():
             return send(self._obj.ptr, "hasUnifiedMemory", restype=c_bool)
 
     @property
     def recommended_max_working_set_size(self) -> int:
-        """Bytes the GPU can use without hurting performance."""
+        """Bytes the GPU can use without hurting performance.
+
+        https://developer.apple.com/documentation/metal/mtldevice/recommendedmaxworkingsetsize
+        """
         with AutoreleasePool():
             return send(self._obj.ptr, "recommendedMaxWorkingSetSize", restype=c_uint64)
 
     @cached_property
     def max_threads_per_threadgroup(self) -> tuple[int, int, int]:
-        """The largest threadgroup as ``(width, height, depth)``."""
+        """The largest threadgroup as ``(width, height, depth)``.
+
+        https://developer.apple.com/documentation/metal/mtldevice/maxthreadsperthreadgroup
+        """
         with AutoreleasePool():
             size = send(self._obj.ptr, "maxThreadsPerThreadgroup", restype=_MTLSize)
         return size.width, size.height, size.depth
 
     @cached_property
     def max_buffer_length(self) -> int:
-        """The largest buffer, in bytes, the GPU can allocate."""
+        """The largest buffer, in bytes, the GPU can allocate.
+
+        https://developer.apple.com/documentation/metal/mtldevice/maxbufferlength
+        """
         with AutoreleasePool():
             return send(self._obj.ptr, "maxBufferLength", restype=c_ulong)
 
@@ -190,6 +210,8 @@ class Device:
     ) -> "Buffer":
         """Allocate a zeroed buffer of ``shape`` and ``dtype``, like `numpy.zeros`.
 
+        https://developer.apple.com/documentation/metal/mtldevice/makebuffer(length:options:)
+
         Raises:
             TypeError: If a dimension isn't an integer, or ``dtype`` holds
                 Python objects or isn't in the machine's byte order.
@@ -217,6 +239,8 @@ class Device:
 
     def new_buffer_from(self, array: npt.NDArray[Any]) -> "Buffer":
         """Allocate a buffer holding a copy of ``array``, with its shape and dtype.
+
+        https://developer.apple.com/documentation/metal/mtldevice/makebuffer(bytes:length:options:)
 
         Raises:
             TypeError: If ``array`` isn't a NumPy array, holds Python objects,
@@ -250,6 +274,8 @@ class Device:
 
     def compile(self, source: str) -> "Library":
         """Compile Metal Shading Language ``source`` into a library.
+
+        https://developer.apple.com/documentation/metal/mtldevice/makelibrary(source:options:)
 
         Raises:
             CompileError: If the source doesn't compile.
@@ -293,6 +319,10 @@ class Device:
         many sizes as ``threads``. Without it, `run` uses the largest the
         kernel allows. Pass it when the kernel is written for one size, such
         as one that shares threadgroup memory.
+
+        https://developer.apple.com/documentation/metal/mtlcomputecommandencoder/setbuffer(_:offset:index:)
+        https://developer.apple.com/documentation/metal/mtlcomputecommandencoder/setbytes(_:length:index:)
+        https://developer.apple.com/documentation/metal/mtlcomputecommandencoder/dispatchthreads(_:threadsperthreadgroup:)
 
         Raises:
             TypeError: If an argument is neither: a Python ``float`` or
@@ -413,6 +443,8 @@ class Device:
 class Buffer:
     """GPU memory shaped like a NumPy array, shared by the CPU and GPU.
 
+    https://developer.apple.com/documentation/metal/mtlbuffer
+
     Attributes:
         shape: The array's shape.
         dtype: The array's element type.
@@ -459,7 +491,10 @@ class Buffer:
 
 
 class Library:
-    """Compiled kernels, from `Device.compile`."""
+    """Compiled kernels, from `Device.compile`.
+
+    https://developer.apple.com/documentation/metal/mtllibrary
+    """
 
     def __init__(self, device: Device, obj: Object) -> None:
         """Wrap the ``MTLLibrary`` in ``obj``, compiled for ``device``."""
@@ -471,7 +506,10 @@ class Library:
 
     @property
     def function_names(self) -> list[str]:
-        """The names of the library's functions, kernels among them, sorted."""
+        """The names of the library's functions, kernels among them, sorted.
+
+        https://developer.apple.com/documentation/metal/mtllibrary/functionnames
+        """
         with AutoreleasePool():
             array = send(self._obj.ptr, "functionNames", restype=c_void_p)
             assert array is not None, "functionNames is nonnull in MTLLibrary.h"
@@ -484,6 +522,9 @@ class Library:
 
     def kernel(self, name: str) -> "Kernel":
         """Return the kernel function ``name``, ready to run.
+
+        https://developer.apple.com/documentation/metal/mtllibrary/makefunction(name:)
+        https://developer.apple.com/documentation/metal/mtldevice/makecomputepipelinestate(function:)
 
         Raises:
             KernelNotFoundError: If the library has no kernel called ``name``.
@@ -519,6 +560,8 @@ class Library:
 class Kernel:
     """A kernel function compiled into a pipeline the GPU can run.
 
+    https://developer.apple.com/documentation/metal/mtlcomputepipelinestate
+
     Attributes:
         name: The kernel function's name in its source.
     """
@@ -533,12 +576,18 @@ class Kernel:
 
     @cached_property
     def max_total_threads_per_threadgroup(self) -> int:
-        """The most threads one threadgroup can have for this kernel."""
+        """The most threads one threadgroup can have for this kernel.
+
+        https://developer.apple.com/documentation/metal/mtlcomputepipelinestate/maxtotalthreadsperthreadgroup
+        """
         with AutoreleasePool():
             return send(self._obj.ptr, "maxTotalThreadsPerThreadgroup", restype=c_ulong)
 
     @cached_property
     def thread_execution_width(self) -> int:
-        """The SIMD-group size. Threadgroups run best as a multiple of it."""
+        """The SIMD-group size. Threadgroups run best as a multiple of it.
+
+        https://developer.apple.com/documentation/metal/mtlcomputepipelinestate/threadexecutionwidth
+        """
         with AutoreleasePool():
             return send(self._obj.ptr, "threadExecutionWidth", restype=c_ulong)

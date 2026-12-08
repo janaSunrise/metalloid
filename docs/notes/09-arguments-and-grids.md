@@ -90,6 +90,12 @@ the same trap. NumPy's default `int64` is 8 bytes, Metal's `int` is 4:
 | `uint`  | `np.uint32`  |
 | `long`  | `np.int64`   |
 
+Byte order is part of the type too. Apple silicon is little-endian, the CPU and
+GPU alike: the least significant byte comes first. NumPy can hold either order,
+and a dtype like `>f4` keeps big-endian bytes, as some file formats store them.
+A kernel reads those bytes in the wrong order: `[1, 3]` as `>f4`, doubled on
+the GPU, came back `[0, 0]`. `a.astype("<f4")` puts the bytes in order first.
+
 ## Arrays in memory
 
 Memory is one line of bytes. A 2 × 3 array has to be laid along it somehow,
@@ -209,6 +215,27 @@ another side. On a grid 1 wide, 1 tall, and 1,048,576 deep, a 32 × 32 × 1
 threadgroup covers one position, so the grid runs as 1,048,576 threadgroups of
 one thread each. A kernel sees this in `[[threads_per_threadgroup]]`, which
 reports 1.
+
+### Choosing the threadgroup
+
+`run` picks the threadgroup unless it's given one. A kernel whose threads
+cooperate through threadgroup memory is written for one size
+([Two sizes](../background/gpu-fundamentals.md#two-sizes)), so `run` takes it:
+
+```py
+device.run(kernel, [x, out], threads=n, threadgroup=256)
+device.run(kernel, [m], threads=(64, 64), threadgroup=(16, 16))
+```
+
+It takes as many sizes as `threads`, and two limits apply:
+
+| Limit           | Reported by                                    | Here               |
+| --------------- | ---------------------------------------------- | ------------------ |
+| all its threads | the pipeline's `maxTotalThreadsPerThreadgroup` | 1024               |
+| each side       | the device's `maxThreadsPerThreadgroup`        | (1024, 1024, 1024) |
+
+`run` checks both before the encoder exists (below). Too many threads, a size
+below 1, or the wrong number of sizes raises `ValueError`.
 
 ## An encoder has to end
 

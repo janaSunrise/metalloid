@@ -71,7 +71,7 @@ write the body of one iteration, and the GPU runs all of them at once.
                                            error:(__autoreleasing NSError **)error;
 ```
 
-Two things are new here.
+Three things are new here.
 
 **A string going in.** The source must be an `NSString`. `from_str` makes one,
 the mirror of `to_str`. It is autoreleased, so it's used inside a pool.
@@ -89,6 +89,12 @@ error.value                 # None if it compiled, else the NSError's address
 
 `byref(error)` passes the slot's address, not its contents. `__autoreleasing`
 means the error is autoreleased, so it's read inside the same pool.
+
+**Options left out.** `nil` for `options` means the default
+`MTLCompileOptions`, and one default changes results: math functions are the
+fast versions ([Fast math is the default](../background/gpu-fundamentals.md#fast-math-is-the-default)).
+A kernel compiled this way gets the fast `sin`. Writing `precise::sin` asks for
+the precise one.
 
 When the source is wrong, the method returns nil and the error's
 `localizedDescription` is the compiler's own message. `Device.compile` raises

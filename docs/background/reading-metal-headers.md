@@ -129,8 +129,11 @@ NS_ASSUME_NONNULL_BEGIN
 NS_ASSUME_NONNULL_END
 ```
 
-Between them, every pointer is nonnull unless it says `nullable`. So
-`contents` never returns NULL, though nothing on its own line says so. And
+Between them, every pointer is nonnull unless it says `nullable`, so the
+header declares `contents` nonnull though nothing on its own line says so.
+Apple's page for `contents` adds an exception: it says the method returns NULL
+for a buffer in private storage, which the CPU can't reach.
+
 `NS_RETURNS_INNER_POINTER` says the address belongs to the buffer: it's valid
 only while the buffer is alive, so whatever uses the address has to keep the
 buffer alive too.

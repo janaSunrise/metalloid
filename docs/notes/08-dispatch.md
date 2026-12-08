@@ -139,6 +139,23 @@ A command buffer ends as either completed (4) or error (5). On error, its
 `run` checks the status after waiting and raises `MetalError` with that
 description.
 
+The error's `code` says what kind of failure it was. `MTLCommandBuffer.h`
+lists them:
+
+| Code | `MTLCommandBufferError…` | The header says                                                  |
+| ---- | ------------------------ | ---------------------------------------------------------------- |
+| 1    | `Internal`               | doesn't fit the other categories                                 |
+| 2    | `Timeout`                | took too long, and was interrupted and aborted                   |
+| 3    | `PageFault`              | "buffer read write attribute mismatch or out of boundary access" |
+| 4    | `AccessRevoked`          | this client caused too many timeouts or hangs                    |
+| 7    | `NotPermitted`           | the process may not use this device                              |
+| 8    | `OutOfMemory`            | not enough memory to run it                                      |
+| 9    | `InvalidResource`        | a resource was deleted before the command buffer ran             |
+| 12   | `StackOverflow`          | the call stack ran too deep                                      |
+
+Code 10 is for render passes, and 11, a removed device, "cannot occur on Apple
+Silicon". `MetalError` carries only the description, not the code.
+
 ## Using it
 
 ```py

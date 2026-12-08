@@ -444,6 +444,11 @@ class Device:
 class Buffer:
     """GPU memory shaped like a NumPy array, shared by the CPU and GPU.
 
+    Make one with `Device.new_buffer` or `Device.new_buffer_from`. Its memory
+    is freed once the buffer and every array `numpy` returned are gone.
+    `Device.run` waits for the GPU, so the memory is safe to read and write
+    once it returns.
+
     https://developer.apple.com/documentation/metal/mtlbuffer
 
     Attributes:
@@ -494,11 +499,14 @@ class Buffer:
 class Library:
     """Compiled kernels, from `Device.compile`.
 
+    Each call to `kernel` builds a new
+    pipeline, so keep the `Kernel` it returns rather than asking again.
+
     https://developer.apple.com/documentation/metal/mtllibrary
     """
 
     def __init__(self, device: Device, obj: Object) -> None:
-        """Wrap the ``MTLLibrary`` in ``obj``, compiled for ``device``."""
+        """Wrap the ``MTLLibrary`` in ``obj``. Use `Device.compile`."""
         self._device = device
         self._obj = obj
 
@@ -561,6 +569,9 @@ class Library:
 
 class Kernel:
     """A kernel function compiled into a pipeline the GPU can run.
+
+    Get one from `Library.kernel` and run it with `Device.run` on the device
+    that compiled it. It doesn't need its `Library` once it's made.
 
     https://developer.apple.com/documentation/metal/mtlcomputepipelinestate
 

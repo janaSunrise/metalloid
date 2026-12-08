@@ -27,8 +27,8 @@
 
 - [x] Public API: nothing is exported from `metalloid`, so
       `from metalloid import Device` fails. `Device` and the errors are
-      exported. `Buffer`, `Library`, and `Kernel` aren't yet, so they can't be
-      used in annotations without importing `metalloid._metal`.
+      exported, and so are `Buffer`, `Library`, and `Kernel`, the types its
+      methods return, so annotations don't import `metalloid._metal`.
 - [x] `__repr__` for `Device`, `Buffer`, `Library`, and `Kernel`, e.g.
       `<Device 'Apple M1 Pro'>`, `<Buffer (4,) float32>`, `<Library ['add']>`,
       `<Kernel 'add'>`.

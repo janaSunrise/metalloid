@@ -11,6 +11,8 @@ from ctypes import (
     c_ulong,
     c_void_p,
 )
+from dataclasses import dataclass
+from enum import IntEnum
 from functools import cached_property
 from typing import Any, SupportsIndex
 
@@ -33,11 +35,48 @@ ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
 _metal.MTLCreateSystemDefaultDevice.argtypes = []
 _metal.MTLCreateSystemDefaultDevice.restype = c_void_p
 
-# MTLStorageModeShared << MTLResourceStorageModeShift: memory the CPU and GPU share.
+# MTLStorageModeShared: memory the CPU and GPU share.
 _MTL_RESOURCE_STORAGE_MODE_SHARED = 0
 
 # MTLCommandBufferStatusError: the GPU couldn't run the command buffer.
 _MTL_COMMAND_BUFFER_STATUS_ERROR = 5
+
+# MTLPipelineOptionBindingInfo: report the kernel's bindings when building it.
+_MTL_PIPELINE_OPTION_BINDING_INFO = 1
+
+# MTLBindingTypeBuffer: a [[buffer(i)]] argument.
+_MTL_BINDING_TYPE_BUFFER = 0
+
+
+class _MTLDataType(IntEnum):
+    """The ``MTLDataType`` scalars that have a NumPy dtype. ``BFloat`` has none."""
+
+    FLOAT = 3
+    HALF = 16
+    INT = 29
+    UINT = 33
+    SHORT = 37
+    USHORT = 41
+    CHAR = 45
+    UCHAR = 49
+    BOOL = 53
+    LONG = 81
+    ULONG = 85
+
+
+_DTYPES: dict[int, np.dtype[Any]] = {
+    _MTLDataType.FLOAT: np.dtype(np.float32),
+    _MTLDataType.HALF: np.dtype(np.float16),
+    _MTLDataType.INT: np.dtype(np.int32),
+    _MTLDataType.UINT: np.dtype(np.uint32),
+    _MTLDataType.SHORT: np.dtype(np.int16),
+    _MTLDataType.USHORT: np.dtype(np.uint16),
+    _MTLDataType.CHAR: np.dtype(np.int8),
+    _MTLDataType.UCHAR: np.dtype(np.uint8),
+    _MTLDataType.BOOL: np.dtype(np.bool_),
+    _MTLDataType.LONG: np.dtype(np.int64),
+    _MTLDataType.ULONG: np.dtype(np.uint64),
+}
 
 
 class _MTLSize(Structure):
@@ -56,6 +95,73 @@ def _describe(error: int | None) -> str:
     if error is None:
         return "Metal reported no error description"
     return to_str(send(error, "localizedDescription", restype=c_void_p))
+
+
+class Access(IntEnum):
+    """How a kernel may use an argument: ``MTLBindingAccess``.
+
+    https://developer.apple.com/documentation/metal/mtlbindingaccess
+    """
+
+    READ_ONLY = 0
+    READ_WRITE = 1
+    WRITE_ONLY = 2
+
+
+@dataclass(frozen=True)
+class Argument:
+    """A kernel's ``[[buffer(i)]]`` argument, as Metal's reflection reports it.
+
+    https://developer.apple.com/documentation/metal/mtlbufferbinding
+
+    Attributes:
+        name: The argument's name in the source.
+        index: Its slot, the ``i`` in ``[[buffer(i)]]``.
+        dtype: The element type, or ``None`` for a type NumPy has no dtype
+            for: a vector such as ``float4``, a struct, or ``bfloat``.
+        size: The element size in bytes, known even when ``dtype`` isn't.
+        access: `Access.READ_ONLY` for ``constant`` and ``const device``,
+            `Access.READ_WRITE` for ``device``.
+        used: Whether the kernel's code uses it. Declaring it is enough to
+            be listed.
+    """
+
+    name: str
+    index: int
+    dtype: np.dtype[Any] | None
+    size: int
+    access: Access
+    used: bool
+
+
+def _arguments(reflection: int) -> tuple[Argument, ...]:
+    """Return the buffer arguments in an ``MTLComputePipelineReflection``.
+
+    They're sorted by slot. The reflection is autoreleased: call this inside
+    the pool it was returned in.
+    """
+    bindings = send(reflection, "bindings", restype=c_void_p)
+    assert bindings is not None, "bindings is nonnull in MTLComputePipeline.h"
+    arguments = []
+    for i in range(send(bindings, "count", restype=c_ulong)):
+        binding = send(
+            bindings, "objectAtIndex:", i, restype=c_void_p, argtypes=(c_ulong,)
+        )
+        assert binding is not None, "an NSArray holds no nil"
+        if send(binding, "type", restype=c_ulong) != _MTL_BINDING_TYPE_BUFFER:
+            continue
+        arguments.append(
+            Argument(
+                name=to_str(send(binding, "name", restype=c_void_p)),
+                index=send(binding, "index", restype=c_ulong),
+                dtype=_DTYPES.get(send(binding, "bufferDataType", restype=c_ulong)),
+                size=send(binding, "bufferDataSize", restype=c_ulong),
+                access=Access(send(binding, "access", restype=c_ulong)),
+                # The getter is isUsed, not used: @property (getter=isUsed).
+                used=send(binding, "isUsed", restype=c_bool),
+            )
+        )
+    return tuple(sorted(arguments, key=lambda argument: argument.index))
 
 
 def _sizes(value: SupportsIndex | Sequence[SupportsIndex]) -> tuple[int, ...]:
@@ -560,7 +666,7 @@ class Library:
         ``name`` builds it and later calls return the same `Kernel`.
 
         https://developer.apple.com/documentation/metal/mtllibrary/makefunction(name:)
-        https://developer.apple.com/documentation/metal/mtldevice/makecomputepipelinestate(function:)
+        https://developer.apple.com/documentation/metal/mtldevice/makecomputepipelinestate(function:options:reflection:)
 
         Raises:
             ValueError: If ``name`` holds a NUL character.
@@ -584,19 +690,25 @@ class Library:
                 )
             function = Object(ptr, owned=True)
 
+            reflection = c_void_p()
             error = c_void_p()
             ptr = send(
                 self._device._obj.ptr,
-                "newComputePipelineStateWithFunction:error:",
+                "newComputePipelineStateWithFunction:options:reflection:error:",
                 function.ptr,
+                _MTL_PIPELINE_OPTION_BINDING_INFO,
+                byref(reflection),
                 byref(error),
                 restype=c_void_p,
-                argtypes=(c_void_p, c_void_p),
+                argtypes=(c_void_p, c_ulong, c_void_p, c_void_p),
             )
             if ptr is None:
                 raise CompileError(_describe(error.value))
+            pipeline = Object(ptr, owned=True)
+            assert reflection.value is not None, "BindingInfo was requested"
+            arguments = _arguments(reflection.value)
 
-        kernel = Kernel(Object(ptr, owned=True), name)
+        kernel = Kernel(pipeline, name, arguments)
         self._kernels[name] = kernel
         return kernel
 
@@ -611,12 +723,15 @@ class Kernel:
 
     Attributes:
         name: The kernel function's name in its source.
+        arguments: Its ``[[buffer(i)]]`` arguments, sorted by slot. Slots
+            come from the source and can have gaps.
     """
 
-    def __init__(self, obj: Object, name: str) -> None:
+    def __init__(self, obj: Object, name: str, arguments: tuple[Argument, ...]) -> None:
         """Wrap the ``MTLComputePipelineState`` in ``obj``. Use `Library.kernel`."""
         self._obj = obj
         self.name = name
+        self.arguments = arguments
 
     def __repr__(self) -> str:
         return f"<Kernel {self.name!r}>"

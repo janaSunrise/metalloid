@@ -1,6 +1,6 @@
 """Bindings for Apple's Metal framework via the Objective-C runtime and ctypes."""
 
-from metalloid._metal import Buffer, Device, Kernel, Library
+from metalloid._metal import Access, Argument, Buffer, Device, Kernel, Library
 from metalloid.errors import (
     AllocationError,
     CompileError,
@@ -9,7 +9,9 @@ from metalloid.errors import (
 )
 
 __all__ = [
+    "Access",
     "AllocationError",
+    "Argument",
     "Buffer",
     "CompileError",
     "Device",

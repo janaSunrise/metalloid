@@ -4,7 +4,14 @@ from ctypes import c_float, c_void_p
 import numpy as np
 import pytest
 
-from metalloid import Buffer, CompileError, Device, KernelNotFoundError
+from metalloid import (
+    Access,
+    Argument,
+    Buffer,
+    CompileError,
+    Device,
+    KernelNotFoundError,
+)
 from metalloid._objc import send
 
 ADD = """
@@ -147,6 +154,53 @@ def test_missing_kernel_raises() -> None:
 def test_kernel_builds_its_pipeline_once() -> None:
     library = Device().compile(ADD)
     assert library.kernel("add") is library.kernel("add")
+
+
+def test_kernel_reports_its_buffer_arguments() -> None:
+    source = """
+    struct Params { float scale; uint n; };
+
+    kernel void k(constant float &alpha [[buffer(0)]],
+                  device float *y [[buffer(2)]],
+                  constant Params &p [[buffer(3)]],
+                  device float4 *unused [[buffer(5)]],
+                  threadgroup float *tg [[threadgroup(0)]],
+                  uint i [[thread_position_in_grid]]) {
+        tg[0] = alpha;
+        y[i] = tg[0] * p.scale;
+    }
+    """
+    f32 = np.dtype(np.float32)
+    assert Device().compile(source).kernel("k").arguments == (
+        Argument("alpha", 0, f32, 4, Access.READ_ONLY, used=True),
+        Argument("y", 2, f32, 4, Access.READ_WRITE, used=True),
+        Argument("p", 3, None, 8, Access.READ_ONLY, used=True),
+        Argument("unused", 5, None, 16, Access.READ_WRITE, used=False),
+    )
+
+
+@pytest.mark.parametrize(
+    ("metal", "dtype"),
+    [
+        ("float", np.float32),
+        ("half", np.float16),
+        ("int", np.int32),
+        ("uint", np.uint32),
+        ("short", np.int16),
+        ("ushort", np.uint16),
+        ("char", np.int8),
+        ("uchar", np.uint8),
+        ("bool", np.bool_),
+        ("long", np.int64),
+        ("ulong", np.uint64),
+        ("bfloat", None),
+    ],
+)
+def test_argument_dtype_matches_metal_type(metal: str, dtype: type | None) -> None:
+    source = f"kernel void k(device {metal} *x [[buffer(0)]]) {{ x[0] = 0; }}"
+    (argument,) = Device().compile(source).kernel("k").arguments
+    assert argument.dtype == (None if dtype is None else np.dtype(dtype))
+    assert argument.size == (2 if dtype is None else np.dtype(dtype).itemsize)
 
 
 def test_function_names_are_sorted() -> None:

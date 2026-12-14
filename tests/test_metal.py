@@ -242,13 +242,132 @@ def test_run_passes_scalars() -> None:
     np.testing.assert_array_equal(y.numpy(), [12.5, 15, 17.5, 20])
 
 
-@pytest.mark.parametrize("number", [2.5, 2])
-def test_run_rejects_python_numbers(number: float) -> None:
+@pytest.mark.parametrize("alpha", [2.5, 2])
+def test_run_converts_python_numbers(alpha: float) -> None:
+    device = Device()
+    saxpy = device.compile(SAXPY).kernel("saxpy")
+    x = device.new_buffer_from(np.array([1, 2, 3, 4], np.float32))
+    y = device.new_buffer(4, np.float32)
+
+    device.run(saxpy, [alpha, x, y], threads=4)
+
+    np.testing.assert_array_equal(y.numpy(), [alpha * i for i in (1, 2, 3, 4)])
+
+
+def test_run_rejects_wrong_dtypes() -> None:
     device = Device()
     saxpy = device.compile(SAXPY).kernel("saxpy")
     x, y = device.new_buffer(4, np.float32), device.new_buffer(4, np.float32)
-    with pytest.raises(TypeError, match="NumPy scalar"):
-        device.run(saxpy, [number, x, y], threads=4)  # type: ignore[list-item]
+    x64 = device.new_buffer(4, np.float64)
+
+    with pytest.raises(
+        TypeError, match=r"'alpha' \(slot 0\) is float32, got a float64"
+    ):
+        device.run(saxpy, [np.float64(2.5), x, y], threads=4)
+    with pytest.raises(TypeError, match=r"'x' \(slot 1\) is float32, got a float64"):
+        device.run(saxpy, [np.float32(2.5), x64, y], threads=4)
+
+
+def test_run_rejects_missing_and_extra_args() -> None:
+    device = Device()
+    saxpy = device.compile(SAXPY).kernel("saxpy")
+    x, y = device.new_buffer(4, np.float32), device.new_buffer(4, np.float32)
+
+    with pytest.raises(TypeError, match=r"missing 'y' \(slot 2\)"):
+        device.run(saxpy, [2.5, x], threads=4)
+    with pytest.raises(TypeError, match=r"takes 3 arguments \(alpha, x, y\), got 4"):
+        device.run(saxpy, [2.5, x, y, y], threads=4)
+
+
+def test_run_fills_slots_in_order_across_gaps() -> None:
+    source = """
+    kernel void k(constant int &a [[buffer(1)]],
+                  device int *out [[buffer(4)]]) {
+        out[0] = a;
+    }
+    """
+    device = Device()
+    out = device.new_buffer(1, np.int32)
+
+    device.run(device.compile(source).kernel("k"), [7, out], threads=1)
+
+    assert out.numpy()[0] == 7
+
+
+def test_run_lets_unused_args_off_the_end() -> None:
+    source = """
+    kernel void k(device int *out [[buffer(0)]],
+                  device int *spare [[buffer(1)]]) {
+        out[0] = 7;
+    }
+    """
+    device = Device()
+    out = device.new_buffer(1, np.int32)
+
+    device.run(device.compile(source).kernel("k"), [out], threads=1)
+
+    assert out.numpy()[0] == 7
+
+
+VECTORS = """
+struct Params { float scale; uint n; };
+
+kernel void k(constant Params &p [[buffer(0)]],
+              device float4 *v [[buffer(1)]],
+              uint i [[thread_position_in_grid]]) {
+    v[i] *= p.scale;
+}
+"""
+
+
+def test_run_checks_only_itemsize_without_a_dtype() -> None:
+    device = Device()
+    kernel = device.compile(VECTORS).kernel("k")
+    params = np.array([(2.0, 4)], [("scale", "f4"), ("n", "u4")])[0]
+    v = device.new_buffer_from(np.ones(2, [("xyzw", "f4", 4)]))
+
+    device.run(kernel, [params, v], threads=2)
+
+    np.testing.assert_array_equal(v.numpy()["xyzw"], np.full((2, 4), 2))
+
+
+def test_run_rejects_wrong_itemsize_without_a_dtype() -> None:
+    device = Device()
+    kernel = device.compile(VECTORS).kernel("k")
+    params = np.array([(2.0, 4)], [("scale", "f4"), ("n", "u4")])[0]
+    rows = device.new_buffer_from(np.ones((2, 4), np.float32))
+
+    with pytest.raises(TypeError, match=r"'v' \(slot 1\) is 16 bytes per element"):
+        device.run(kernel, [params, rows], threads=2)
+    with pytest.raises(TypeError, match="has no NumPy dtype"):
+        device.run(kernel, [2.0, rows], threads=2)
+
+
+SCALARS = """
+kernel void k(constant uint &n [[buffer(0)]],
+              constant half &h [[buffer(1)]],
+              constant bool &b [[buffer(2)]]) {}
+"""
+
+
+@pytest.mark.parametrize(
+    ("args", "error", "match"),
+    [
+        ([2.5, 1.0, True], TypeError, "is uint32, got float 2.5"),
+        ([True, 1.0, True], TypeError, "is uint32, got bool True"),
+        ([1, 1.0, 1], TypeError, "is bool, got int 1"),
+        ([-1, 1.0, True], OverflowError, "uint32, which can't hold -1"),
+        ([1, 1e6, True], OverflowError, "float16, which can't hold 1000000.0"),
+        ([np.str_("ab"), 1.0, True], TypeError, "got str_"),
+    ],
+)
+def test_run_rejects_numbers_that_dont_fit(
+    args: list[float | np.generic], error: type[Exception], match: str
+) -> None:
+    device = Device()
+    kernel = device.compile(SCALARS).kernel("k")
+    with pytest.raises(error, match=match):
+        device.run(kernel, args, threads=1)
 
 
 def test_run_binds_args_from_a_generator() -> None:

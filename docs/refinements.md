@@ -41,7 +41,9 @@
 - [x] `new_buffer` and `run` rejected `np.int64` sizes: both used
       `isinstance(x, int)`. One helper, `_sizes`, takes anything
       `operator.index` does, and the sizes are annotated `SupportsIndex`.
-- [ ] `np.str_` passes `run`'s scalar check, since it's an `np.generic`.
+- [x] `np.str_` passed `run`'s scalar check, since it's an `np.generic`.
+      Scalars must be NumPy numbers, `bool`s or structured (`np.void`) now
+      (note 10).
 - [x] `run` takes `threadgroup=`, for kernels written for one size. It's
       checked against the kernel's and the device's limits before encoding
       (note 09).
@@ -54,9 +56,15 @@
 - [ ] Nothing stops the CPU reading a buffer while the GPU writes it (note 06).
       `run` waits, so this holds today. Revisit if `run` stops waiting
       (note 08).
-- [ ] `run` doesn't check that the buffers hold `threads` elements, or that
-      every slot the kernel uses is bound. The kernel then reads and writes
-      past the end, with no error.
+- [x] `run` didn't check that every slot the kernel uses is bound, or that
+      each argument has the kernel's dtype. Both are checked against
+      reflection now (note 10).
+- [ ] `run` doesn't check that the buffers hold `threads` elements. The
+      kernel then reads and writes past the end, with no error. Reflection
+      reports one element's size, not how far the kernel reads.
+- [ ] A subarray dtype such as `'(4,)f4'` makes a buffer whose `numpy()` has
+      dtype `V16` and can't be written to. NumPy expands it into an extra
+      axis; `Buffer` should do the same, or reject it.
 - [x] `make_string` in `tests/test_objc.py` runs without a pool, leaks, and
       duplicates `from_str`. The tests use `from_str` in a pool.
 - [x] `from_str` stops at a NUL character: `from_str("a\0b")` is `"a"`. Raise

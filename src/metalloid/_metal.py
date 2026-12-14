@@ -86,17 +86,6 @@ class _MTLSize(Structure):
     depth: int
 
 
-def _describe(error: int | None) -> str:
-    """Return the description of the ``NSError`` at ``error``, if there is one.
-
-    The error and its description are autoreleased. Call this inside the pool
-    the error was returned in.
-    """
-    if error is None:
-        return "Metal reported no error description"
-    return to_str(send(error, "localizedDescription", restype=c_void_p))
-
-
 class Access(IntEnum):
     """How a kernel may use an argument: ``MTLBindingAccess``.
 
@@ -132,6 +121,20 @@ class Argument:
     size: int
     access: Access
     used: bool
+
+    def __str__(self) -> str:
+        return f"{self.name!r} (slot {self.index})"
+
+
+def _describe(error: int | None) -> str:
+    """Return the description of the ``NSError`` at ``error``, if there is one.
+
+    The error and its description are autoreleased. Call this inside the pool
+    the error was returned in.
+    """
+    if error is None:
+        return "Metal reported no error description"
+    return to_str(send(error, "localizedDescription", restype=c_void_p))
 
 
 def _arguments(reflection: int) -> tuple[Argument, ...]:
@@ -176,22 +179,117 @@ def _sizes(value: SupportsIndex | Sequence[SupportsIndex]) -> tuple[int, ...]:
 
 
 def _checked_args(
-    args: Iterable["Buffer | np.generic"],
-) -> tuple["Buffer | np.generic", ...]:
-    """Return ``args`` as a tuple, checked so that encoding them can't fail.
+    kernel: "Kernel", args: Iterable["Buffer | np.generic | float"]
+) -> list[tuple[int, "Buffer | np.generic"]]:
+    """Return each of ``args`` with its slot, checked so that encoding can't fail.
+
+    ``args`` fill ``kernel.arguments`` in slot order. Arguments the kernel
+    never uses can be left off the end.
 
     Raises:
-        TypeError: If an argument isn't a `Buffer` or a NumPy scalar. A Python
-            ``float`` or ``int`` has no size the kernel can rely on.
+        TypeError: If there are more ``args`` than arguments, one the kernel
+            uses is missing, or one doesn't match its argument.
+        OverflowError: If a Python number doesn't fit its argument's dtype.
     """
     args = tuple(args)  # A generator could only be read once.
-    for arg in args:
-        if not isinstance(arg, Buffer | np.generic):
+    arguments = kernel.arguments
+    if len(args) > len(arguments):
+        names = ", ".join(argument.name for argument in arguments)
+        raise TypeError(
+            f"{kernel.name!r} takes {len(arguments)} arguments ({names}), "
+            f"got {len(args)}"
+        )
+
+    for argument in arguments[len(args) :]:
+        if argument.used:
+            raise TypeError(f"{kernel.name!r} is missing {argument}")
+
+    return [
+        (argument.index, _checked_arg(argument, arg))
+        for argument, arg in zip(arguments, args, strict=False)
+    ]
+
+
+def _checked_arg(argument: Argument, arg: object) -> "Buffer | np.generic":
+    """Return ``arg`` as a `Buffer` or NumPy scalar that fits ``argument``.
+
+    Raises:
+        TypeError: If ``arg`` has the wrong dtype or itemsize, or isn't a
+            `Buffer`, a NumPy number or a Python number.
+        OverflowError: If a Python number doesn't fit the argument's dtype.
+    """
+    if isinstance(arg, Buffer):
+        _check_dtype(argument, arg.dtype, "Buffer")
+        return arg
+
+    # np.void is a structured scalar, which can fill a struct or a vector.
+    if isinstance(arg, np.number | np.bool_ | np.void):
+        _check_dtype(argument, arg.dtype, "scalar")
+        return arg
+
+    if isinstance(arg, bool | int | float):
+        return _from_python(argument, arg)
+
+    raise TypeError(
+        f"{argument} takes a Buffer, a NumPy scalar or a Python number, "
+        f"got {type(arg).__name__}"
+    )
+
+
+def _check_dtype(argument: Argument, dtype: np.dtype[Any], what: str) -> None:
+    """Check that ``dtype`` is ``argument``'s, or only its itemsize if it has none.
+
+    Raises:
+        TypeError: If it doesn't match.
+    """
+    if argument.dtype is None:
+        if dtype.itemsize != argument.size:
             raise TypeError(
-                f"expected a Buffer or a NumPy scalar such as np.float32(2.5), "
-                f"got {type(arg).__name__}"
+                f"{argument} is {argument.size} bytes per element, "
+                f"got a {what} of {dtype}, {dtype.itemsize} bytes"
             )
-    return args
+    elif dtype != argument.dtype:
+        raise TypeError(f"{argument} is {argument.dtype}, got a {dtype} {what}")
+
+
+def _from_python(argument: Argument, number: float) -> np.generic:
+    """Return ``number`` as a NumPy scalar of ``argument``'s dtype.
+
+    A ``float`` fills only a floating-point argument, since an integer one
+    would drop its fraction, and a ``bool`` only a ``bool`` one.
+
+    Raises:
+        TypeError: If the argument has no dtype, or ``number`` is the wrong
+            kind for it.
+        OverflowError: If ``number`` doesn't fit the dtype.
+    """
+    dtype = argument.dtype
+    if dtype is None:
+        raise TypeError(
+            f"{argument} has no NumPy dtype, so a Python number can't "
+            f"fill it. Pass a Buffer or a NumPy scalar of {argument.size} bytes"
+        )
+
+    # "b" boolean, "i" signed integer, "u" unsigned integer, "f" floating point
+    accepts = {"b": bool, "i": int, "u": int, "f": float | int}[dtype.kind]
+
+    # bool is a subclass of int, so it's checked on its own.
+    if isinstance(number, bool) != (dtype.kind == "b") or not isinstance(
+        number, accepts
+    ):
+        raise TypeError(
+            f"{argument} is {dtype}, got {type(number).__name__} {number!r}"
+        )
+
+    try:
+        with np.errstate(over="raise"):
+            scalar: np.generic = dtype.type(number)
+    except (OverflowError, FloatingPointError) as error:
+        raise OverflowError(
+            f"{argument} is {dtype}, which can't hold {number!r}"
+        ) from error
+
+    return scalar
 
 
 def _threadgroup(kernel: "Kernel", grid: tuple[int, int, int]) -> _MTLSize:
@@ -405,15 +503,19 @@ class Device:
     def run(
         self,
         kernel: "Kernel",
-        args: Iterable["Buffer | np.generic"],
+        args: Iterable["Buffer | np.generic | float"],
         threads: SupportsIndex | Sequence[SupportsIndex],
         threadgroup: SupportsIndex | Sequence[SupportsIndex] | None = None,
     ) -> None:
         """Run ``kernel`` on a grid of GPU threads and wait until it finishes.
 
-        ``args[i]`` fills the kernel's ``[[buffer(i)]]`` slot: a `Buffer`, or
-        a NumPy scalar such as ``np.float32(2.5)``, which Metal copies when
-        the work is encoded.
+        ``args`` fill the kernel's `Kernel.arguments` in slot order, skipping
+        gaps in the slot numbers. Arguments the kernel never uses can be left
+        off the end. Each is a `Buffer` or a NumPy scalar of the argument's
+        dtype, or a Python number, which becomes one. Metal copies a scalar
+        when the work is encoded. An argument with no dtype, such as a
+        ``float4`` or a struct, takes one of the same itemsize, such as the
+        structured dtype ``[("xyzw", "f4", 4)]``.
 
         ``threads`` is the grid: ``n``, ``(width, height)``, or ``(width,
         height, depth)``. Each thread gets its position in
@@ -431,9 +533,12 @@ class Device:
         https://developer.apple.com/documentation/metal/mtlcomputecommandencoder/dispatchthreads(_:threadsperthreadgroup:)
 
         Raises:
-            TypeError: If an argument is neither: a Python ``float`` or
-                ``int`` has no size the kernel can rely on. Or if a size in
-                ``threads`` or ``threadgroup`` isn't an integer.
+            TypeError: If there are more ``args`` than arguments, one the
+                kernel uses is missing, or one has the wrong dtype or
+                itemsize. Or if a size in ``threads`` or ``threadgroup``
+                isn't an integer.
+            OverflowError: If a Python number doesn't fit its argument's
+                dtype, such as ``-1`` for a ``uint``.
             ValueError: If ``threads`` has more than 3 sizes, or one below 1.
                 If ``threadgroup`` has a different number of sizes, one below
                 1, or more threads than the kernel or device allows.
@@ -442,7 +547,7 @@ class Device:
         """
         # Metal aborts the process if an encoder is freed before endEncoding,
         # so everything that can fail happens before there is one.
-        args = _checked_args(args)
+        bound = _checked_args(kernel, args)
         grid = _sizes(threads)
         if not 1 <= len(grid) <= 3 or min(grid) < 1:
             raise ValueError(f"threads takes 1 to 3 sizes of at least 1, got {threads}")
@@ -469,7 +574,7 @@ class Device:
                 restype=None,
                 argtypes=(c_void_p,),
             )
-            for idx, arg in enumerate(args):
+            for idx, arg in bound:
                 if isinstance(arg, Buffer):
                     send(
                         encoder,

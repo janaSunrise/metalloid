@@ -343,6 +343,16 @@ def test_run_rejects_wrong_itemsize_without_a_dtype() -> None:
         device.run(kernel, [2.0, rows], threads=2)
 
 
+def test_run_rejects_struct_scalars_in_the_wrong_byte_order() -> None:
+    device = Device()
+    kernel = device.compile(VECTORS).kernel("k")
+    v = device.new_buffer_from(np.ones(2, [("xyzw", "f4", 4)]))
+    swapped = np.array([(2.0, 4)], [("scale", ">f4"), ("n", ">u4")])[0]
+
+    with pytest.raises(TypeError, match=r"byte order, got dtype \[\('scale', '>f4'\)"):
+        device.run(kernel, [swapped, v], threads=2)
+
+
 SCALARS = """
 kernel void k(constant uint &n [[buffer(0)]],
               constant half &h [[buffer(1)]],

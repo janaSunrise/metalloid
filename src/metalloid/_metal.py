@@ -224,6 +224,7 @@ def _checked_arg(argument: Argument, arg: object) -> "Buffer | np.generic":
 
     # np.void is a structured scalar, which can fill a struct or a vector.
     if isinstance(arg, np.number | np.bool_ | np.void):
+        _check_gpu_dtype(arg.dtype)
         _check_dtype(argument, arg.dtype, "scalar")
         return arg
 
@@ -234,6 +235,19 @@ def _checked_arg(argument: Argument, arg: object) -> "Buffer | np.generic":
         f"{argument} takes a Buffer, a NumPy scalar or a Python number, "
         f"got {type(arg).__name__}"
     )
+
+
+def _check_gpu_dtype(dtype: np.dtype[Any]) -> None:
+    """Check that the GPU can read ``dtype``.
+
+    Raises:
+        TypeError: If ``dtype`` holds Python objects, or isn't in the
+            machine's byte order.
+    """
+    if dtype.hasobject:
+        raise TypeError(f"the GPU can't read Python objects, got dtype {dtype}")
+    if not dtype.isnative:
+        raise TypeError(f"the GPU reads the machine's byte order, got dtype {dtype}")
 
 
 def _check_dtype(argument: Argument, dtype: np.dtype[Any], what: str) -> None:
@@ -393,12 +407,7 @@ class Device:
             ValueError: If a dimension is negative, or the buffer would hold
                 no bytes or more than `max_buffer_length`.
         """
-        if dtype.hasobject:
-            raise TypeError(f"the GPU can't read Python objects, got dtype {dtype}")
-        if not dtype.isnative:
-            raise TypeError(
-                f"the GPU reads the machine's byte order, got dtype {dtype.str!r}"
-            )
+        _check_gpu_dtype(dtype)
         if any(size < 0 for size in shape):
             raise ValueError(f"dimensions can't be negative, got {shape}")
 

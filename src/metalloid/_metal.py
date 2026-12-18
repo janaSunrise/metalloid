@@ -402,12 +402,21 @@ class Device:
         """Return the bytes a buffer of ``shape`` and ``dtype`` needs.
 
         Raises:
-            TypeError: If ``dtype`` holds Python objects, or isn't in the
-                machine's byte order.
+            TypeError: If ``dtype`` holds Python objects, isn't in the
+                machine's byte order, or is a subarray dtype.
             ValueError: If a dimension is negative, or the buffer would hold
                 no bytes or more than `max_buffer_length`.
         """
         _check_gpu_dtype(dtype)
+        # NumPy turns a subarray dtype into extra axes, so an array over the
+        # buffer couldn't keep it.
+        if dtype.subdtype is not None:
+            base, extra = dtype.subdtype
+            raise TypeError(
+                f"a subarray dtype becomes extra axes in NumPy, got {dtype}. "
+                f"Add {extra} to the shape with dtype {base}, or use a "
+                f"structured dtype such as [('v', '{base.str}', {extra})]"
+            )
         if any(size < 0 for size in shape):
             raise ValueError(f"dimensions can't be negative, got {shape}")
 
@@ -426,7 +435,8 @@ class Device:
 
         Raises:
             TypeError: If a dimension isn't an integer, or ``dtype`` holds
-                Python objects or isn't in the machine's byte order.
+                Python objects, isn't in the machine's byte order, or is a
+                subarray dtype such as ``'(4,)f4'``.
             ValueError: If a dimension is negative, or the buffer would hold
                 no bytes or more than `max_buffer_length`.
             AllocationError: If Metal can't allocate it.

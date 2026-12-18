@@ -127,6 +127,11 @@ def test_new_buffer_rejects_negative_dimensions() -> None:
         Device().new_buffer((-2, -3), np.float32)
 
 
+def test_new_buffer_rejects_subarray_dtypes() -> None:
+    with pytest.raises(TypeError, match=r"Add \(4,\) to the shape with dtype float32"):
+        Device().new_buffer(2, "(4,)f4")
+
+
 def test_buffers_reject_non_native_byte_order() -> None:
     device = Device()
     with pytest.raises(TypeError, match="byte order"):

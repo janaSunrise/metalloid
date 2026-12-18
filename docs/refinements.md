@@ -62,9 +62,10 @@
 - [ ] `run` doesn't check that the buffers hold `threads` elements. The
       kernel then reads and writes past the end, with no error. Reflection
       reports one element's size, not how far the kernel reads.
-- [ ] A subarray dtype such as `'(4,)f4'` makes a buffer whose `numpy()` has
-      dtype `V16` and can't be written to. NumPy expands it into an extra
-      axis; `Buffer` should do the same, or reject it.
+- [x] A subarray dtype such as `'(4,)f4'` made a buffer whose `numpy()` has
+      dtype `V16` and can't be written to: NumPy expands it into an extra
+      axis. `new_buffer` rejects it, and suggests the extra axis or a
+      structured dtype, which a `float4` argument takes.
 - [x] `make_string` in `tests/test_objc.py` runs without a pool, leaks, and
       duplicates `from_str`. The tests use `from_str` in a pool.
 - [x] `from_str` stops at a NUL character: `from_str("a\0b")` is `"a"`. Raise

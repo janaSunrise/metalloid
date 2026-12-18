@@ -259,6 +259,26 @@ def test_run_converts_python_numbers(alpha: float) -> None:
     np.testing.assert_array_equal(y.numpy(), [alpha * i for i in (1, 2, 3, 4)])
 
 
+def test_calling_a_kernel_runs_it() -> None:
+    device = Device()
+    saxpy = device.compile(SAXPY).kernel("saxpy")
+    x = device.new_buffer_from(np.array([1, 2, 3, 4], np.float32))
+    y = device.new_buffer_from(np.full(4, 10, np.float32))
+
+    saxpy(2.5, x, y, threads=4)
+
+    np.testing.assert_array_equal(y.numpy(), [12.5, 15, 17.5, 20])
+
+
+def test_calling_a_kernel_checks_its_args() -> None:
+    device = Device()
+    saxpy = device.compile(SAXPY).kernel("saxpy")
+    x = device.new_buffer(4, np.float32)
+
+    with pytest.raises(TypeError, match=r"'saxpy' is missing 'y' \(slot 2\)"):
+        saxpy(2.5, x, threads=4)
+
+
 def test_run_rejects_wrong_dtypes() -> None:
     device = Device()
     saxpy = device.compile(SAXPY).kernel("saxpy")

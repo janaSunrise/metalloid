@@ -832,7 +832,7 @@ class Library:
             assert reflection.value is not None, "BindingInfo was requested"
             arguments = _arguments(reflection.value)
 
-        kernel = Kernel(pipeline, name, arguments)
+        kernel = Kernel(self._device, pipeline, name, arguments)
         self._kernels[name] = kernel
         return kernel
 
@@ -840,8 +840,10 @@ class Library:
 class Kernel:
     """A kernel function compiled into a pipeline the GPU can run.
 
-    Get one from `Library.kernel` and run it with `Device.run` on the device
-    that compiled it. It doesn't need its `Library` once it's made.
+    Get one from `Library.kernel` and call it to run it on the device that
+    compiled it: ``saxpy(2.5, x, y, threads=4)`` is
+    ``device.run(saxpy, [2.5, x, y], threads=4)``. It doesn't need its
+    `Library` once it's made.
 
     https://developer.apple.com/documentation/metal/mtlcomputepipelinestate
 
@@ -851,11 +853,28 @@ class Kernel:
             come from the source and can have gaps.
     """
 
-    def __init__(self, obj: Object, name: str, arguments: tuple[Argument, ...]) -> None:
+    def __init__(
+        self, device: Device, obj: Object, name: str, arguments: tuple[Argument, ...]
+    ) -> None:
         """Wrap the ``MTLComputePipelineState`` in ``obj``. Use `Library.kernel`."""
+        self._device = device
         self._obj = obj
         self.name = name
         self.arguments = arguments
+
+    def __call__(
+        self,
+        *args: "Buffer | np.generic | float",
+        threads: SupportsIndex | Sequence[SupportsIndex],
+        threadgroup: SupportsIndex | Sequence[SupportsIndex] | None = None,
+    ) -> None:
+        """Run the kernel on the device that compiled it, with `Device.run`.
+
+        ``args`` fill `arguments` in slot order. ``threads`` and
+        ``threadgroup`` are keyword-only, so they can't be taken for an
+        argument. Raises what `Device.run` raises.
+        """
+        self._device.run(self, args, threads, threadgroup)
 
     def __repr__(self) -> str:
         return f"<Kernel {self.name!r}>"
